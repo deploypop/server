@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="680" viewBox="0 0 1100 680" role="img" aria-labelledby="title desc">
+<title id="title">DeployPop · 应用归属与发布记录</title>
+<desc id="desc">同一工作区里的两个工具各有独立的服务。询价工具的第二版构建失败，第一版仍为已验证版本。部署记录只对应已确认执行的发布。</desc>
+<rect width="1100" height="680" fill="white"/>
+<style>
+text {font:21px 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif; fill:#111}
+.heading {font-size:27px;font-weight:700}
+.sub {font-size:18px}
+rect.box,path {stroke:#111;stroke-width:2;fill:none}
+</style>
+<text x="38" y="51" class="heading">01　长期保留的资源</text>
+<text x="576" y="51" class="heading">02　询价工具的两次发布</text>
+<path d="M538 26V646 M38 78H1064"/>
+<rect class="box" x="40" y="111" width="453" height="82" rx="6"/>
+<text x="62" y="146">个人工作区　Workspace</text>
+<text class="sub" x="62" y="176">按用户和当前成员身份授权</text>
+<path d="M87 193V345H135 M87 245H135"/>
+<text x="150" y="251">工时工具　App</text>
+<text x="150" y="351">询价工具　App</text>
+<path d="M174 369V425H219"/>
+<text x="233" y="432">主站　Web Service</text>
+<text class="sub" x="233" y="465">production · 原域名</text>
+<text class="sub" x="233" y="496">运行目标由服务端绑定</text>
+<path d="M494 427H563" stroke-dasharray="6 6"/>
+<rect class="box" x="580" y="111" width="475" height="187" rx="6"/>
+<text x="604" y="151">v1　Release 已验证</text>
+<path d="M622 169V205H655"/>
+<text x="671" y="212">Deployment 已确认执行</text>
+<text class="sub" x="671" y="258">保留目标、镜像摘要与验收证据</text>
+<rect class="box" x="580" y="336" width="475" height="183" rx="6"/>
+<text x="604" y="376">v2　Release 构建失败</text>
+<path d="M622 395V427H655"/>
+<text x="671" y="434">Job 记录失败原因</text>
+<text class="sub" x="671" y="479">未提交执行，无 Deployment</text>
+<path d="M38 556H1064"/>
+<text x="40" y="604">应用 ID 和域名保留，业务数据独立管理。</text>
+<text x="580" y="604">最近尝试 v2　／　已验证 v1</text>
+<text class="sub" x="580" y="642">当前是否在线由运行观测单独判断。</text>
+</svg>

@@ -1,0 +1,9 @@
+/bin/
+/.env*
+!/.env.example
+*.test
+*.out
+*.key
+*.pem
+.DS_Store
+/.local/

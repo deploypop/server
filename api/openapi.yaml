@@ -1,0 +1,42 @@
+openapi: 3.1.0
+info:
+  title: DeployPop Server
+  version: 0.1.0
+paths:
+  /healthz:
+    get:
+      operationId: health
+      summary: Check that the API process can respond
+      responses:
+        '200':
+          description: Process is live
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, const: ok}
+  /readyz:
+    get:
+      operationId: readiness
+      summary: Check database connectivity and the embedded migration history
+      responses:
+        '200':
+          description: Database schema is current
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, const: ready}
+        '503':
+          description: Database unavailable or migration history does not match
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, const: not_ready}
