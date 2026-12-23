@@ -1,4 +1,4 @@
-package publish
+package build
 
 import (
 	"archive/zip"
@@ -49,7 +49,7 @@ func TestArchiveChecks(t *testing.T) {
 		if err := w.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if err := validateZIP(bytes.NewReader(b.Bytes()), int64(b.Len()), test.runtime); (err == nil) != test.ok {
+		if err := ValidateZIP(bytes.NewReader(b.Bytes()), int64(b.Len()), test.runtime); (err == nil) != test.ok {
 			t.Errorf("%s %q: %v", test.runtime, test.paths, err)
 		}
 	}

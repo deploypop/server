@@ -22,13 +22,21 @@ func registerUpload(m *http.ServeMux, s *publish.Service) {
 		if !body(r, &in) {
 			return nil, auth.ErrInvalid
 		}
-		return s.Register(r.Context(), bearer(r), r.PathValue("app"), r.Header.Get("Idempotency-Key"), in)
+		out, err := s.Register(r.Context(), bearer(r), r.PathValue("app"), r.Header.Get("Idempotency-Key"), in)
+		out.Worker = s.WorkerEnabled
+		return out, err
 	})
-	route(m, "GET /v1/releases/{id}", 200, func(r *http.Request) (any, error) { return s.Status(r.Context(), bearer(r), r.PathValue("id")) })
+	route(m, "GET /v1/releases/{id}", 200, func(r *http.Request) (any, error) {
+		out, err := s.Status(r.Context(), bearer(r), r.PathValue("id"))
+		out.Worker = s.WorkerEnabled
+		return out, err
+	})
 	route(m, "PUT /v1/releases/{id}/source", 202, func(r *http.Request) (any, error) {
 		if r.Header.Get("Content-Type") != "application/zip" || r.Header.Get("Content-Encoding") != "" {
 			return nil, auth.ErrInvalid
 		}
-		return s.Upload(r.Context(), bearer(r), r.PathValue("id"), r.ContentLength, r.Body)
+		out, err := s.Upload(r.Context(), bearer(r), r.PathValue("id"), r.ContentLength, r.Body)
+		out.Worker = s.WorkerEnabled
+		return out, err
 	})
 }

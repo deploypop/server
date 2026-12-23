@@ -285,7 +285,7 @@ components:
         name: {type: string}
         hostname: {type: string, description: Reserved name only. No live URL is implied.}
         active_release_id: {type: string, format: uuid}
-        active_status: {type: string, enum: [uploading, queued, building, deploying, verifying]}
+        active_status: {type: string, enum: [uploading, queued, building, built, deploying, verifying]}
         verified_release_id: {type: string, format: uuid}
     Release:
       type: object
@@ -294,11 +294,17 @@ components:
         release_id: {type: string, format: uuid}
         app_id: {type: string, format: uuid}
         ordinal: {type: integer, minimum: 1}
-        status: {type: string, enum: [waiting_upload, uploading, queued, building, deploying, verifying, verified, expired, failed, cancelled]}
+        status: {type: string, enum: [waiting_upload, uploading, queued, building, built, deploying, verifying, verified, expired, failed, cancelled]}
         runtime: {$ref: '#/components/schemas/Runtime'}
         source_sha256: {$ref: '#/components/schemas/SourceDigest'}
         size_bytes: {type: integer}
         upload_expires_at: {type: string, format: date-time}
+        build_enabled: {type: boolean, description: An internal worker listener is configured. This does not guarantee a connected worker.}
+        build_ms: {type: integer, minimum: 0, description: Agent time from source request through push}
+        downloads: {type: integer, minimum: 0, description: Unique public package archives downloaded}
+        cache_hits: {type: integer, minimum: 0, description: Unique archives verified and reused}
+        image_digest: {type: string, pattern: '^sha256:[a-f0-9]{64}$', description: Manifest confirmed by the API. Deployment still requires verification.}
+        error_code: {type: string}
         upload_path: {type: string, description: Relative API path while waiting for upload}
         verified_release_id: {type: string, format: uuid}
     Hex32: {type: string, pattern: '^[a-f0-9]{64}$', writeOnly: true}

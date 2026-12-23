@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/deploypop/server/internal/auth"
+
 	"github.com/deploypop/server/internal/httpapi"
 	"github.com/deploypop/server/internal/publish"
 )
@@ -220,4 +221,8 @@ func publishTests(t *testing.T, db *Store) {
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
 		t.Fatal("abandoned files not collected", len(entries), err)
 	}
+
+	t.Run("worker", func(t *testing.T) {
+		workerTests(t, db, p, b.Token, in, data)
+	})
 }

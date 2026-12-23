@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/deploypop/server/internal/auth"
+	"github.com/deploypop/server/internal/build"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -55,7 +56,7 @@ func (s *Service) claim(ctx context.Context, token, id string, size int64) (clai
 		switch c.Status {
 		case "expired":
 			return ErrExpired
-		case "queued", "building", "deploying", "verifying", "verified":
+		case "queued", "building", "built", "deploying", "verifying", "verified":
 			return nil
 		case "waiting_upload":
 		default:
@@ -175,7 +176,9 @@ func (s *Service) save(c claim, body io.Reader) error {
 	}
 	err = copyChecked(f, body, c)
 	if err == nil {
-		err = validateZIP(f, c.Bytes, c.Runtime)
+		if build.ValidateZIP(f, c.Bytes, c.Runtime) != nil {
+			err = ErrContent
+		}
 	}
 	if err == nil {
 		err = f.Sync()

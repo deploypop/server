@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/deploypop/server/internal/build"
 	"github.com/deploypop/server/internal/config"
 	"github.com/deploypop/server/internal/httpapi"
 	"github.com/deploypop/server/internal/postgres"
@@ -55,12 +56,30 @@ func run() error {
 	} else {
 		slog.Info("source upload disabled: no private source directory")
 	}
+	done := make(chan error, 2)
+	if worker := os.Getenv("DEPLOYPOP_AGENT_ADDR"); worker != "" {
+		if uploads == nil || !build.Local(worker) {
+			return errors.New("worker requires source storage and a loopback listener")
+		}
+		cfg, err := build.Load(os.Getenv("DEPLOYPOP_AGENT_CONFIG"))
+		if err != nil {
+			return err
+		}
+		listener, err := net.Listen("tcp", worker)
+		if err != nil {
+			return err
+		}
+		uploads.WorkerEnabled = true
+		internal := &http.Server{Handler: uploads.Worker(cfg), ReadTimeout: 10 * time.Second, WriteTimeout: 100 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+		defer internal.Close()
+		go func() { done <- internal.Serve(listener) }()
+	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
 	srv := &http.Server{Handler: httpapi.Handler(db, service, uploads), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	done := make(chan error, 1)
+
 	go func() { done <- srv.Serve(ln) }()
 	slog.Info("api listening", "address", ln.Addr().String())
 	select {

@@ -1,7 +1,8 @@
-package publish
+package build
 
 import (
 	"archive/zip"
+	"errors"
 	"io"
 	"path"
 	"regexp"
@@ -12,11 +13,12 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+var ErrContent = errors.New("invalid archive")
 var unsafeName = regexp.MustCompile(`(?i)^(\.git|\.deploypop|\.npmrc|\.env(\..*)?|node_modules|uploads|storage|id_rsa|id_ed25519|id_ecdsa|id_dsa|__proto__|.*\.(db|db3|sqlite[23]?)-(wal|shm|journal)|.*\.(key|pem|ppk|p8|der|p12|pfx|db|sqlite[23]?|env))$`)
 
 // Validate metadata and bounded decompression without extracting to disk.
 // The future builder must independently verify the archive before extraction.
-func validateZIP(f io.ReaderAt, size int64, runtime string) error {
+func ValidateZIP(f io.ReaderAt, size int64, runtime string) error {
 	z, err := zip.NewReader(f, size)
 	if err != nil || len(z.File) == 0 || len(z.File) > 10000 {
 		return ErrContent

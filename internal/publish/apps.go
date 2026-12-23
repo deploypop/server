@@ -30,10 +30,11 @@ var (
 )
 
 type Service struct {
-	sessions *auth.Service
-	db       auth.DB
-	root     string
-	slots    chan struct{}
+	sessions      *auth.Service
+	db            auth.DB
+	root          string
+	slots         chan struct{}
+	WorkerEnabled bool
 }
 
 type App struct {
@@ -54,16 +55,22 @@ type Register struct {
 	Replace string `json:"replace_release_id,omitempty"`
 }
 type Release struct {
-	ID       string    `json:"release_id"`
-	AppID    string    `json:"app_id"`
-	Ordinal  int64     `json:"ordinal"`
-	Status   string    `json:"status"`
-	Runtime  string    `json:"runtime"`
-	SHA      string    `json:"source_sha256"`
-	Bytes    int64     `json:"size_bytes"`
-	Expires  time.Time `json:"upload_expires_at"`
-	Path     string    `json:"upload_path,omitempty"`
-	Verified string    `json:"verified_release_id,omitempty"`
+	Image     string    `json:"image_digest,omitempty"`
+	Error     string    `json:"error_code,omitempty"`
+	Worker    bool      `json:"build_enabled,omitempty"`
+	Hits      int       `json:"cache_hits"`
+	Downloads int       `json:"downloads"`
+	Millis    int64     `json:"build_ms"`
+	ID        string    `json:"release_id"`
+	AppID     string    `json:"app_id"`
+	Ordinal   int64     `json:"ordinal"`
+	Status    string    `json:"status"`
+	Runtime   string    `json:"runtime"`
+	SHA       string    `json:"source_sha256"`
+	Bytes     int64     `json:"size_bytes"`
+	Expires   time.Time `json:"upload_expires_at"`
+	Path      string    `json:"upload_path,omitempty"`
+	Verified  string    `json:"verified_release_id,omitempty"`
 }
 
 func fingerprint(v any) []byte {
@@ -111,7 +118,7 @@ func (s *Service) Create(ctx context.Context, token, key string, in Create) (App
 
 const appQuery = `SELECT a.id::text,a.name,s.hostname,coalesce(r.id::text,''),coalesce(r.status,''),coalesce(s.verified_release_id::text,'')
  FROM apps a JOIN services s ON s.app_id=a.id
- LEFT JOIN releases r ON r.service_id=s.id AND r.status IN ('uploading','queued','building','deploying','verifying')
+ LEFT JOIN releases r ON r.service_id=s.id AND r.status IN ('uploading','queued','building','built','deploying','verifying')
  WHERE a.workspace_id=$1 AND a.status='active'`
 
 func app(ctx context.Context, tx pgx.Tx, me auth.Identity, id string) (App, error) {
@@ -158,11 +165,11 @@ func release(ctx context.Context, tx pgx.Tx, me auth.Identity, id string) (Relea
   CASE WHEN r.status<>'uploading' THEN r.status
        WHEN r.upload_lease_until>clock_timestamp() THEN 'uploading'
        WHEN r.upload_expires_at<=clock_timestamp() THEN 'expired'
-       ELSE 'waiting_upload' END, r.runtime,substr(r.source_digest,8),r.source_bytes,r.upload_expires_at,
+       ELSE 'waiting_upload' END, r.runtime,substr(r.source_digest,8),r.source_bytes,r.upload_expires_at,coalesce(r.image_digest,''),coalesce(r.error_code,''),coalesce(r.cache_hits,0),coalesce(r.downloads,0),coalesce(r.build_ms,0),
   coalesce(s.verified_release_id::text,'')
  FROM releases r JOIN services s ON s.id=r.service_id JOIN apps a ON a.id=s.app_id
  WHERE r.id=$1 AND r.workspace_id=$2 AND a.status='active' AND r.runtime IS NOT NULL`, id, me.WorkspaceID).
-		Scan(&r.ID, &r.AppID, &r.Ordinal, &r.Status, &r.Runtime, &r.SHA, &r.Bytes, &r.Expires, &r.Verified)
+		Scan(&r.ID, &r.AppID, &r.Ordinal, &r.Status, &r.Runtime, &r.SHA, &r.Bytes, &r.Expires, &r.Image, &r.Error, &r.Hits, &r.Downloads, &r.Millis, &r.Verified)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, auth.ErrNotFound
 	}
@@ -252,18 +259,22 @@ func replacePending(ctx context.Context, tx pgx.Tx, service, expected string) er
 	var id, state string
 	var busy bool
 	err := tx.QueryRow(ctx, `SELECT id::text,status,coalesce(upload_lease_until>clock_timestamp(),false)
-  FROM releases WHERE service_id=$1 AND status IN ('uploading','queued','building','deploying','verifying') FOR UPDATE`, service).Scan(&id, &state, &busy)
+  FROM releases WHERE service_id=$1 AND status IN ('uploading','queued','building','built','deploying','verifying') FOR UPDATE`, service).Scan(&id, &state, &busy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if id != expected || busy || state != "uploading" && state != "queued" {
+	if id != expected || busy || state != "uploading" && state != "queued" && state != "built" {
 		return ErrConflict
 	}
-	if state == "queued" {
-		tag, err := tx.Exec(ctx, "UPDATE jobs SET state='cancelled' WHERE release_id=$1 AND kind='build' AND state='queued' AND attempt=0", id)
+	if state == "queued" || state == "built" {
+		kind := "build"
+		if state == "built" {
+			kind = "deploy"
+		}
+		tag, err := tx.Exec(ctx, "UPDATE jobs SET state='cancelled' WHERE release_id=$1 AND kind=$2 AND state='queued' AND attempt=0", id, kind)
 		if err != nil {
 			return err
 		}

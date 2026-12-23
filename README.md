@@ -1,6 +1,6 @@
 # DeployPop Server
 
-DeployPop 的 Go 服务端。当前提供 HTTP 健康检查、PostgreSQL 迁移和按工作区授权的应用状态查询。已接入邮箱验证码、个人工作区和设备会话，支持创建应用、登记发布、接收源码和排队。构建、部署和上线验收尚未接通。
+DeployPop 的 Go 服务端。当前提供 HTTP 健康检查、PostgreSQL 迁移和按工作区授权的应用状态查询。已接入邮箱验证码、个人工作区和设备会话，支持创建应用、登记发布、接收源码和排队。可选 [Build Agent](docs/build.md) 已接通隔离构建、npm 缓存和镜像交付。自动部署和线上验收尚未接通。
 
 [登录与发信配置](docs/login.md) · [架构与资源模型](docs/architecture.md) · [OpenAPI 3.1](api/openapi.yaml) · [数据表](internal/postgres/migrations/001_core.sql)
 
@@ -45,4 +45,4 @@ curl -i http://127.0.0.1:8080/readyz
 
 `/healthz` 只检查进程。数据库不可达、缺少迁移、迁移历史未知或校验不一致时，`/readyz` 返回 503。检查不扫描表内容。API 不自动执行迁移。非开发环境为迁移工具单独授予建表权限，当前 API 的健康检查仅需连接、schema 使用权和迁移记录读取权。不要复用业务数据库或面板数据库。
 
-`make build` 输出 `bin/api` 和 `bin/migrate`。迁移文件按三位编号依次追加，发布后不可改写。每次执行在同一事务里取得锁、核对历史并应用待执行 SQL。失败整批回滚，已提交的结构变更需通过后续迁移处理。生产变更前应独立备份和验证恢复。
+`make build` 输出 `bin/api`、`bin/build-agent` 和 `bin/migrate`。迁移文件按三位编号依次追加，发布后不可改写。每次执行在同一事务里取得锁、核对历史并应用待执行 SQL。失败整批回滚，已提交的结构变更需通过后续迁移处理。生产变更前应独立备份和验证恢复。
