@@ -27,6 +27,9 @@ if [[ ${1:-} == dev ]]; then
   export DEPLOYPOP_DATABASE_URL="postgres://deploypop_test@/postgres?sslmode=disable&host=$root"
   export DEPLOYPOP_LISTEN_ADDR=127.0.0.1:8080
   echo "Disposable development database. All data will be removed on exit."
+  export DEPLOYPOP_DEV_MAIL_DIR="$root/mail"
+  mkdir -m700 "$DEPLOYPOP_DEV_MAIL_DIR"
+  echo "Local inbox (no external email): $DEPLOYPOP_DEV_MAIL_DIR"
   bin/migrate
   bin/api
   exit 0

@@ -40,3 +40,164 @@ paths:
                 required: [status]
                 properties:
                   status: {type: string, const: not_ready}
+  /v1/auth/challenges:
+    post:
+      operationId: startLogin
+      summary: Request an email code for this CLI process
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, request_hash]
+              properties:
+                email: {type: string, format: email}
+                request_hash:
+                  description: Lowercase hex SHA-256 of the 32 random proof bytes
+                  $ref: '#/components/schemas/Hex32'
+      responses:
+        '202': {$ref: '#/components/responses/Accepted'}
+        '400': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /v1/auth/challenges/{id}/resend:
+    post:
+      operationId: resendCode
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [proof]
+              properties:
+                proof: {$ref: '#/components/schemas/Hex32'}
+      responses:
+        '202': {$ref: '#/components/responses/Accepted'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /v1/auth/sessions:
+    post:
+      operationId: verifyCode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_id, proof, code, device_name]
+              additionalProperties: false
+              properties:
+                challenge_id: {type: string, format: uuid}
+                proof: {$ref: '#/components/schemas/Hex32'}
+                code: {type: string, pattern: '^[0-9]{8}$'}
+                device_name: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '201':
+          description: New session. Store its bearer token in the OS keyring.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Identity'}
+                  - type: object
+                    required: [token]
+                    properties:
+                      token: {type: string}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+    get:
+      operationId: listSessions
+      security: [{bearer: []}]
+      responses:
+        '200':
+          description: Active sessions of this user
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [session_id, device_name, last_used_at, current]
+                  properties:
+                    session_id: {type: string, format: uuid}
+                    device_name: {type: string}
+                    last_used_at: {type: string, format: date-time}
+                    current: {type: boolean}
+        '401': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /v1/auth/sessions/{id}:
+    delete:
+      operationId: revokeSession
+      security: [{bearer: []}]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Use current for local logout. Other session IDs require a login within five minutes.
+          schema:
+            oneOf:
+              - {type: string, const: current}
+              - {type: string, pattern: '^[0-9a-f-]{36}$'}
+      responses:
+        '204': {description: Session revoked}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /v1/me:
+    get:
+      operationId: currentIdentity
+      security: [{bearer: []}]
+      responses:
+        '200':
+          description: Current identity and personal workspace
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Identity'}
+        '401': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+  schemas:
+    Hex32: {type: string, pattern: '^[a-f0-9]{64}$', writeOnly: true}
+    Identity:
+      type: object
+      required: [user_id, email, workspace_id, session_id, expires_at]
+      properties:
+        user_id: {type: string, format: uuid}
+        email: {type: string, format: email}
+        workspace_id: {type: string, format: uuid}
+        session_id: {type: string, format: uuid}
+        expires_at: {type: string, format: date-time}
+  responses:
+    Accepted:
+      description: Delivery accepted. No account lookup is required.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [challenge_id, expires_at, resend_at]
+            properties:
+              challenge_id: {type: string, format: uuid}
+              expires_at: {type: string, format: date-time}
+              resend_at: {type: string, format: date-time}
+    Error:
+      description: Generic error with no secrets or database details
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [status]
+            properties:
+              status: {type: string, enum: [invalid_input, unauthorized, recent_login_required, not_found, rate_limited, unavailable]}

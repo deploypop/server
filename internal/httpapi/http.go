@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
+
+	"github.com/deploypop/server/internal/auth"
 )
 
 type Readiness interface{ Ready(context.Context) error }
 
-func Handler(db Readiness) http.Handler {
+func Handler(db Readiness, service *auth.Service) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		status(w, http.StatusOK, "ok")
@@ -23,6 +25,9 @@ func Handler(db Readiness) http.Handler {
 		}
 		status(w, http.StatusOK, "ready")
 	})
+	if service != nil {
+		register(mux, service)
+	}
 	return mux
 }
 

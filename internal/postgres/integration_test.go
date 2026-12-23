@@ -68,6 +68,7 @@ func TestPlatform(t *testing.T) {
 		return
 	}
 	t.Run("constraints", func(t *testing.T) { constraints(t, ctx, db) })
+	t.Run("auth", func(t *testing.T) { loginTests(t, db) })
 	if _, err := db.pool.Exec(ctx, "CREATE DATABASE deploypop_smoke"); err != nil {
 		t.Fatal(err)
 	}

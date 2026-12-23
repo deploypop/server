@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -45,4 +46,9 @@ func (s *Store) Ready(ctx context.Context) error {
 		return errors.New("pending migrations")
 	}
 	return nil
+}
+
+// Begin lets transactional services use the bounded platform pool.
+func (s *Store) Begin(ctx context.Context) (pgx.Tx, error) {
+	return s.pool.Begin(ctx)
 }

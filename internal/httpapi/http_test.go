@@ -22,7 +22,7 @@ func (p *probe) Ready(ctx context.Context) error {
 
 func TestProbes(t *testing.T) {
 	db := &probe{err: errors.New("sensitive database detail")}
-	h := Handler(db)
+	h := Handler(db, nil)
 	for _, tc := range []struct {
 		method, path string
 		code, calls  int

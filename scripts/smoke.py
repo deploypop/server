@@ -30,7 +30,8 @@ assert root.startswith("/tmp/deploypop-test.")
 with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
-env = dict(os.environ, DEPLOYPOP_LISTEN_ADDR=f"127.0.0.1:{port}",
+os.mkdir(root + "/mail", 0o700)
+env = dict(os.environ, DEPLOYPOP_DEV_MAIL_DIR=root + "/mail", DEPLOYPOP_LISTEN_ADDR=f"127.0.0.1:{port}",
            DEPLOYPOP_DATABASE_URL=f"postgres://deploypop_test@/deploypop_smoke?sslmode=disable&host={root}")
 api = subprocess.Popen(["bin/api"], env=env)
 try:
