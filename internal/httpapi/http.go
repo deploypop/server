@@ -7,11 +7,12 @@ import (
 	"time"
 
 	"github.com/deploypop/server/internal/auth"
+	"github.com/deploypop/server/internal/publish"
 )
 
 type Readiness interface{ Ready(context.Context) error }
 
-func Handler(db Readiness, service *auth.Service) http.Handler {
+func Handler(db Readiness, service *auth.Service, uploads *publish.Service) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		status(w, http.StatusOK, "ok")
@@ -27,6 +28,9 @@ func Handler(db Readiness, service *auth.Service) http.Handler {
 	})
 	if service != nil {
 		register(mux, service)
+	}
+	if uploads != nil {
+		registerUpload(mux, uploads)
 	}
 	return mux
 }

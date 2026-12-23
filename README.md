@@ -1,6 +1,6 @@
 # DeployPop Server
 
-DeployPop 的 Go 服务端。当前提供 HTTP 健康检查、PostgreSQL 迁移和按工作区授权的应用状态查询。已接入邮箱验证码、个人工作区和设备会话，发布 API 尚未开放。
+DeployPop 的 Go 服务端。当前提供 HTTP 健康检查、PostgreSQL 迁移和按工作区授权的应用状态查询。已接入邮箱验证码、个人工作区和设备会话，支持创建应用、登记发布、接收源码和排队。构建、部署和上线验收尚未接通。
 
 [登录与发信配置](docs/login.md) · [架构与资源模型](docs/architecture.md) · [OpenAPI 3.1](api/openapi.yaml) · [数据表](internal/postgres/migrations/001_core.sql)
 
@@ -17,7 +17,7 @@ make integration
 
 ## 快速启动
 
-运行 `make dev`，自动创建临时数据库、执行迁移并在 127.0.0.1:8080 启动 API。在 [CLI](https://github.com/deploypop/cli) 中执行 `node bin/deploypop.js login --local`，从终端提示的本地收件箱获取验证码，不发送外部邮件。按 Ctrl+C 退出时清除本次数据。开发和集成测试先查 PG_BIN，再查 .local/pg/bin 和 pg_config。两种命令都不需要现有数据库账号。
+运行 `make dev`，自动创建临时数据库、执行迁移并在 127.0.0.1:8080 启动 API。在 [CLI](https://github.com/deploypop/cli) 中执行 `node bin/deploypop.js deploy /path/to/app --local`，从终端提示的本地收件箱获取验证码，不发送外部邮件。按提示确认上传后，CLI 显示版本号和排队状态。按 Ctrl+C 退出时清除本次数据库、邮件和源码。CLI 如需切换到新临时库，先解除旧目录绑定。开发和集成测试先查 PG_BIN，再查 .local/pg/bin 和 pg_config。两种命令都不需要现有数据库账号。
 
 ## 使用持久开发库启动 API
 
@@ -40,6 +40,7 @@ curl -i http://127.0.0.1:8080/readyz
 | 配置 | 用途 |
 | --- | --- |
 | DEPLOYPOP_DATABASE_URL | 必填，pgx 连接 URL 或键值配置。按进程注入。避免写入 Git、命令参数和日志。 |
+| DEPLOYPOP_SOURCE_DIR | 可选。专供此数据库和单个 API 实例使用的私有绝对路径，预先创建并设置权限 0700。未设置时不注册应用和源码接口。清理器会删除其中无引用的自动命名 ZIP，禁止指向已有资料目录。 |
 | DEPLOYPOP_LISTEN_ADDR | 默认 127.0.0.1:8080，可指定 IP 和端口。 |
 
 `/healthz` 只检查进程。数据库不可达、缺少迁移、迁移历史未知或校验不一致时，`/readyz` 返回 503。检查不扫描表内容。API 不自动执行迁移。非开发环境为迁移工具单独授予建表权限，当前 API 的健康检查仅需连接、schema 使用权和迁移记录读取权。不要复用业务数据库或面板数据库。

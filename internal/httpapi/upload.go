@@ -1,0 +1,34 @@
+package httpapi
+
+import (
+	"net/http"
+
+	"github.com/deploypop/server/internal/auth"
+	"github.com/deploypop/server/internal/publish"
+)
+
+func registerUpload(m *http.ServeMux, s *publish.Service) {
+	route(m, "POST /v1/apps", 201, func(r *http.Request) (any, error) {
+		var in publish.Create
+		if !body(r, &in) {
+			return nil, auth.ErrInvalid
+		}
+		return s.Create(r.Context(), bearer(r), r.Header.Get("Idempotency-Key"), in)
+	})
+	route(m, "GET /v1/apps", 200, func(r *http.Request) (any, error) { return s.List(r.Context(), bearer(r)) })
+	route(m, "GET /v1/apps/{app}", 200, func(r *http.Request) (any, error) { return s.Get(r.Context(), bearer(r), r.PathValue("app")) })
+	route(m, "POST /v1/apps/{app}/releases", 201, func(r *http.Request) (any, error) {
+		var in publish.Register
+		if !body(r, &in) {
+			return nil, auth.ErrInvalid
+		}
+		return s.Register(r.Context(), bearer(r), r.PathValue("app"), r.Header.Get("Idempotency-Key"), in)
+	})
+	route(m, "GET /v1/releases/{id}", 200, func(r *http.Request) (any, error) { return s.Status(r.Context(), bearer(r), r.PathValue("id")) })
+	route(m, "PUT /v1/releases/{id}/source", 202, func(r *http.Request) (any, error) {
+		if r.Header.Get("Content-Type") != "application/zip" || r.Header.Get("Content-Encoding") != "" {
+			return nil, auth.ErrInvalid
+		}
+		return s.Upload(r.Context(), bearer(r), r.PathValue("id"), r.ContentLength, r.Body)
+	})
+}

@@ -166,10 +166,141 @@ paths:
               schema: {$ref: '#/components/schemas/Identity'}
         '401': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
+  /v1/apps:
+    get:
+      operationId: listApps
+      security: [{bearer: []}]
+      responses:
+        '200':
+          description: Active apps in the current workspace
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/App'}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createApp
+      security: [{bearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/RequestKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '201': {$ref: '#/components/responses/App'}
+        '409': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/apps/{app}:
+    get:
+      operationId: getApp
+      security: [{bearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/AppID'}
+      responses:
+        '200': {$ref: '#/components/responses/App'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/apps/{app}/releases:
+    post:
+      operationId: registerSource
+      security: [{bearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/AppID'}
+        - {$ref: '#/components/parameters/RequestKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [runtime, source_sha256, size_bytes]
+              properties:
+                runtime: {$ref: '#/components/schemas/Runtime'}
+                source_sha256: {$ref: '#/components/schemas/SourceDigest'}
+                size_bytes: {type: integer, minimum: 1, maximum: 26214400}
+                replace_release_id:
+                  type: string
+                  format: uuid
+                  description: Explicitly cancel this exact unclaimed release when registering the replacement.
+      responses:
+        '201': {$ref: '#/components/responses/Release'}
+        '409': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/releases/{id}:
+    get:
+      operationId: getRelease
+      security: [{bearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/ReleaseID'}
+      responses:
+        '200': {$ref: '#/components/responses/Release'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/releases/{id}/source:
+    put:
+      operationId: uploadSource
+      description: Send the exact registered ZIP with Content-Length, without content encoding. A lost response can be reconciled via getRelease. Acceptance does not imply deployment.
+      security: [{bearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/ReleaseID'}
+      requestBody:
+        required: true
+        content:
+          application/zip: {}
+      responses:
+        '202': {$ref: '#/components/responses/Release'}
+        '409': {$ref: '#/components/responses/Error'}
+        '410': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
 components:
+  parameters:
+    AppID: {in: path, name: app, required: true, schema: {type: string, format: uuid}}
+    ReleaseID: {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    RequestKey:
+      in: header
+      name: Idempotency-Key
+      required: true
+      description: Reuse for retries with unchanged input. Changed input conflicts.
+      schema: {type: string, pattern: '^[A-Za-z0-9_-]{16,128}$'}
   securitySchemes:
     bearer: {type: http, scheme: bearer}
   schemas:
+    Runtime: {type: string, enum: [static, vite, node]}
+    SourceDigest: {type: string, pattern: '^[a-f0-9]{64}$'}
+    App:
+      type: object
+      required: [app_id, name, hostname]
+      properties:
+        app_id: {type: string, format: uuid}
+        name: {type: string}
+        hostname: {type: string, description: Reserved name only. No live URL is implied.}
+        active_release_id: {type: string, format: uuid}
+        active_status: {type: string, enum: [uploading, queued, building, deploying, verifying]}
+        verified_release_id: {type: string, format: uuid}
+    Release:
+      type: object
+      required: [release_id, app_id, ordinal, status, runtime, source_sha256, size_bytes, upload_expires_at]
+      properties:
+        release_id: {type: string, format: uuid}
+        app_id: {type: string, format: uuid}
+        ordinal: {type: integer, minimum: 1}
+        status: {type: string, enum: [waiting_upload, uploading, queued, building, deploying, verifying, verified, expired, failed, cancelled]}
+        runtime: {$ref: '#/components/schemas/Runtime'}
+        source_sha256: {$ref: '#/components/schemas/SourceDigest'}
+        size_bytes: {type: integer}
+        upload_expires_at: {type: string, format: date-time}
+        upload_path: {type: string, description: Relative API path while waiting for upload}
+        verified_release_id: {type: string, format: uuid}
     Hex32: {type: string, pattern: '^[a-f0-9]{64}$', writeOnly: true}
     Identity:
       type: object
@@ -181,6 +312,16 @@ components:
         session_id: {type: string, format: uuid}
         expires_at: {type: string, format: date-time}
   responses:
+    App:
+      description: Application and current release pointers
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/App'}
+    Release:
+      description: Current release state
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Release'}
     Accepted:
       description: Delivery accepted. No account lookup is required.
       content:
@@ -200,4 +341,4 @@ components:
             type: object
             required: [status]
             properties:
-              status: {type: string, enum: [invalid_input, unauthorized, recent_login_required, not_found, rate_limited, unavailable]}
+              status: {type: string, enum: [invalid_input, unauthorized, recent_login_required, not_found, rate_limited, unavailable, invalid_source, conflict, too_large, expired]}

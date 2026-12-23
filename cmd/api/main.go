@@ -14,6 +14,7 @@ import (
 	"github.com/deploypop/server/internal/config"
 	"github.com/deploypop/server/internal/httpapi"
 	"github.com/deploypop/server/internal/postgres"
+	"github.com/deploypop/server/internal/publish"
 )
 
 func main() {
@@ -44,11 +45,21 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	var uploads *publish.Service
+	if dir := os.Getenv("DEPLOYPOP_SOURCE_DIR"); dir != "" {
+		uploads, err = publish.New(db, service, dir)
+		if err != nil {
+			return err
+		}
+		go uploads.Maintain(ctx)
+	} else {
+		slog.Info("source upload disabled: no private source directory")
+	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: httpapi.Handler(db, service), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+	srv := &http.Server{Handler: httpapi.Handler(db, service, uploads), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
 	slog.Info("api listening", "address", ln.Addr().String())

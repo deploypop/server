@@ -39,7 +39,7 @@ func loginTests(t *testing.T, db *Store) {
 	var key [32]byte
 	rand.Read(key[:])
 	service := auth.New(db, key, box)
-	server := httptest.NewServer(httpapi.Handler(db, service))
+	server := httptest.NewServer(httpapi.Handler(db, service, nil))
 	defer server.Close()
 	request := func(method, path, token string, in any, want int, out any) {
 		t.Helper()

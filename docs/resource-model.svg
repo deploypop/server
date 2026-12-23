@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="680" viewBox="0 0 1100 680" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="798" viewBox="0 0 1100 798" role="img" aria-labelledby="title desc">
 <title id="title">DeployPop · 应用归属与发布记录</title>
 <desc id="desc">同一工作区里的两个工具各有独立的服务。询价工具的第二版构建失败，第一版仍为已验证版本。部署记录只对应已确认执行的发布。</desc>
-<rect width="1100" height="680" fill="white"/>
+<rect width="1100" height="798" fill="white"/>
 <style>
 text {font:21px 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif; fill:#111}
 .heading {font-size:27px;font-weight:700}
@@ -9,7 +9,7 @@ text {font:21px 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif; f
 rect.box,path {stroke:#111;stroke-width:2;fill:none}
 </style>
 <text x="38" y="51" class="heading">01　长期保留的资源</text>
-<text x="576" y="51" class="heading">02　询价工具的两次发布</text>
+<text x="576" y="51" class="heading">02　发布与失败示例（目标）</text>
 <path d="M538 26V646 M38 78H1064"/>
 <rect class="box" x="40" y="111" width="453" height="82" rx="6"/>
 <text x="62" y="146">个人工作区　Workspace</text>
@@ -36,4 +36,8 @@ rect.box,path {stroke:#111;stroke-width:2;fill:none}
 <text x="40" y="604">应用 ID 和域名保留，业务数据独立管理。</text>
 <text x="580" y="604">最近尝试 v2　／　已验证 v1</text>
 <text class="sub" x="580" y="642">当前是否在线由运行观测单独判断。</text>
+<path d="M38 673H1064"/>
+<text x="40" y="716" class="heading">已接通</text>
+<text x="190" y="715">本地确认 → 按 ID 绑定应用 → 登记版本 → 校验源码 → 构建排队</text>
+<text x="190" y="757" class="sub">排队之后还需领取、构建、部署和验收。只有核对本次版本后，才能报告上线。</text>
 </svg>

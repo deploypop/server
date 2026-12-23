@@ -142,3 +142,9 @@ func (s *Service) Logout(ctx context.Context, token, target string) error {
 		return nil
 	})
 }
+
+// WithIdentity resolves the bearer in the same transaction as the operation.
+// Never perform network or filesystem transfers inside f.
+func (s *Service) WithIdentity(ctx context.Context, token string, f func(pgx.Tx, Identity) error) error {
+	return s.authorized(ctx, token, func(tx pgx.Tx, me Identity, _ bool) error { return f(tx, me) })
+}
