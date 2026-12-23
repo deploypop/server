@@ -24,11 +24,25 @@ func registerUpload(m *http.ServeMux, s *publish.Service) {
 		}
 		out, err := s.Register(r.Context(), bearer(r), r.PathValue("app"), r.Header.Get("Idempotency-Key"), in)
 		out.Worker = s.WorkerEnabled
+		out.Publisher = s.PublisherEnabled
+		return out, err
+	})
+	route(m, "GET /v1/apps/{app}/releases", 200, func(r *http.Request) (any, error) {
+		return s.History(r.Context(), bearer(r), r.PathValue("app"))
+	})
+	route(m, "POST /v1/apps/{app}/rollbacks", 202, func(r *http.Request) (any, error) {
+		var in publish.Rollback
+		if !body(r, &in) {
+			return nil, auth.ErrInvalid
+		}
+		out, err := s.Restore(r.Context(), bearer(r), r.PathValue("app"), r.Header.Get("Idempotency-Key"), in)
+		out.Publisher = s.PublisherEnabled
 		return out, err
 	})
 	route(m, "GET /v1/releases/{id}", 200, func(r *http.Request) (any, error) {
 		out, err := s.Status(r.Context(), bearer(r), r.PathValue("id"))
 		out.Worker = s.WorkerEnabled
+		out.Publisher = s.PublisherEnabled
 		return out, err
 	})
 	route(m, "PUT /v1/releases/{id}/source", 202, func(r *http.Request) (any, error) {
@@ -37,6 +51,7 @@ func registerUpload(m *http.ServeMux, s *publish.Service) {
 		}
 		out, err := s.Upload(r.Context(), bearer(r), r.PathValue("id"), r.ContentLength, r.Body)
 		out.Worker = s.WorkerEnabled
+		out.Publisher = s.PublisherEnabled
 		return out, err
 	})
 }

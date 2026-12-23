@@ -205,7 +205,52 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/App'}
         default: {$ref: '#/components/responses/Error'}
+  /v1/apps/{app}/rollbacks:
+    post:
+      operationId: restoreRelease
+      summary: Deploy a previously verified image as a new release without rebuilding
+      security: [{bearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/AppID'}
+        - {$ref: '#/components/parameters/RequestKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ordinal, verified_release_id]
+              properties:
+                ordinal: {type: integer, minimum: 1, description: Historical version number of this app}
+                verified_release_id: {type: string, format: uuid, description: Expected current verified release}
+      responses:
+        '202': {$ref: '#/components/responses/Release'}
+        '409': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
   /v1/apps/{app}/releases:
+    get:
+      operationId: releaseHistory
+      security: [{bearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/AppID'}
+      responses:
+        '200':
+          description: Most recent releases first
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 100
+                items:
+                  type: object
+                  required: [ordinal, status, current]
+                  properties:
+                    ordinal: {type: integer, minimum: 1}
+                    status: {type: string}
+                    current: {type: boolean, description: Most recently verified release}
+                    restored_from: {type: integer, minimum: 1}
+        default: {$ref: '#/components/responses/Error'}
     post:
       operationId: registerSource
       security: [{bearer: []}]
@@ -284,12 +329,13 @@ components:
         app_id: {type: string, format: uuid}
         name: {type: string}
         hostname: {type: string, description: Reserved name only. No live URL is implied.}
+        latest_release_id: {type: string, format: uuid}
         active_release_id: {type: string, format: uuid}
         active_status: {type: string, enum: [uploading, queued, building, built, deploying, verifying]}
         verified_release_id: {type: string, format: uuid}
     Release:
       type: object
-      required: [release_id, app_id, ordinal, status, runtime, source_sha256, size_bytes, upload_expires_at]
+      required: [release_id, app_id, ordinal, status, runtime]
       properties:
         release_id: {type: string, format: uuid}
         app_id: {type: string, format: uuid}
@@ -299,6 +345,10 @@ components:
         source_sha256: {$ref: '#/components/schemas/SourceDigest'}
         size_bytes: {type: integer}
         upload_expires_at: {type: string, format: date-time}
+        publisher_enabled: {type: boolean, description: A routing socket is configured. Publisher availability is checked separately.}
+        verified_ordinal: {type: integer, minimum: 1}
+        url: {type: string, format: uri, description: Address of the most recently verified release}
+        restored_from: {type: integer, minimum: 1, description: Original ordinal for an image-only rollback. Upload fields are omitted.}
         build_enabled: {type: boolean, description: An internal worker listener is configured. This does not guarantee a connected worker.}
         build_ms: {type: integer, minimum: 0, description: Agent time from source request through push}
         downloads: {type: integer, minimum: 0, description: Unique public package archives downloaded}

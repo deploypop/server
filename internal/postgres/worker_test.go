@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/deploypop/server/internal/build"
@@ -38,8 +39,10 @@ func workerTests(t *testing.T, db *Store, s *publish.Service, token string, in p
 	r := submit(key)
 	raw := []byte(`{"schemaVersion":2,"config":{"digest":"sha256:` + strings.Repeat("a", 64) + `"},"layers":[{}]}`)
 	digest := fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
+	var tag atomic.Value
+	tag.Store(r.ID + "-2")
 	reg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.URL.Path != "/v2/apps/"+a.ID+"/manifests/"+r.ID+"-2" {
+		if req.URL.Path != "/v2/apps/"+a.ID+"/manifests/"+tag.Load().(string) {
 			w.WriteHeader(404)
 			return
 		}
@@ -111,4 +114,14 @@ func workerTests(t *testing.T, db *Store, s *publish.Service, token string, in p
 	if err = db.pool.QueryRow(ctx, "SELECT count(*) FROM jobs WHERE release_id=$1 AND kind='deploy'", next.ID).Scan(&count); err != nil || count != 0 {
 		t.Fatal(err, count)
 	}
+
+	in.Replace = ""
+	t.Run("publisher", func(t *testing.T) {
+		testPublisher(t, db, s, a.ID, token, func(n string) publish.Release {
+			rel := submit(key + n)
+			tag.Store(rel.ID + "-1")
+			call("finish", build.Result{Lease: claim().Lease}, 204)
+			return rel
+		})
+	})
 }

@@ -1,0 +1,205 @@
+package publisher
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+var dockerID = regexp.MustCompile("^[a-z0-9]{25}$")
+var digest = regexp.MustCompile("^sha256:[a-f0-9]{64}$")
+var uuid = regexp.MustCompile("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
+
+type Swarm struct {
+	Registry, Cluster, Node, Gateway string
+}
+
+const owner = "io.deploypop.service"
+const operation = "io.deploypop.operation"
+
+func docker(ctx context.Context, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	b, err := exec.CommandContext(ctx, "docker", args...).Output()
+	return strings.TrimSpace(string(b)), err
+}
+func inspect(ctx context.Context, kind, id string, out any) error {
+	raw, err := docker(ctx, kind, "inspect", "--format", "{{json .}}", id)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(raw), out)
+}
+
+type network struct {
+	ID, Name, Driver     string
+	Internal, Attachable bool
+	Labels               map[string]string
+}
+type service struct {
+	ID      string
+	Version struct{ Index int64 }
+	Spec    struct {
+		Name         string
+		Labels       map[string]string
+		TaskTemplate struct {
+			ContainerSpec struct {
+				Image, User                       string
+				ReadOnly, Privileged              bool
+				Command, Args, Env, Groups, Hosts []string
+				CapabilityAdd, CapabilityDrop     []string
+				Mounts, Secrets, Configs          []json.RawMessage
+			}
+			Placement struct{ Constraints []string }
+			Networks  []struct{ Target string }
+			Resources struct {
+				Limits struct{ NanoCPUs, MemoryBytes, Pids int64 }
+			}
+		}
+		Mode struct{ Replicated struct{ Replicas int } }
+	}
+	Endpoint struct {
+		Ports      []json.RawMessage
+		VirtualIPs []struct{ NetworkID, Addr string }
+	}
+}
+
+func (s Swarm) network(ctx context.Context, j Job) (string, error) {
+	n := "dp-net-" + j.Service
+	var nw network
+	if err := inspect(ctx, "network", n, &nw); err != nil {
+		if j.Network != "" {
+			return "", err
+		}
+		if _, err = docker(ctx, "network", "create", "--driver", "overlay", "--internal", "--attachable", "--label", owner+"="+j.Service, n); err != nil {
+			return "", err
+		}
+		if err = inspect(ctx, "network", n, &nw); err != nil {
+			return "", err
+		}
+	}
+	if nw.Name != n || nw.Driver != "overlay" || !nw.Internal || !nw.Attachable || nw.Labels[owner] != j.Service || !dockerID.MatchString(nw.ID) || (j.Network != "" && j.Network != nw.ID) {
+		return "", stale
+	}
+	check := func() bool {
+		id, err := docker(ctx, "inspect", "--type", "container", "--format", `{{with index .NetworkSettings.Networks "`+n+`"}}{{.NetworkID}}{{end}}`, s.Gateway)
+		return err == nil && id == nw.ID
+	}
+	if !check() {
+		if _, err := docker(ctx, "network", "connect", nw.ID, s.Gateway); err != nil || !check() {
+			return "", errors.New("gateway network unavailable")
+		}
+	}
+	return nw.ID, nil
+}
+
+func (s Swarm) validate(j Job, t Target, v service) bool {
+	spec := v.Spec.TaskTemplate
+	c := spec.ContainerSpec
+	limits := spec.Resources.Limits
+	return dockerID.MatchString(v.ID) && v.Spec.Name == "dp-web-"+j.Operation && v.Spec.Labels[owner] == j.Service && v.Spec.Labels[operation] == j.Operation &&
+		(t.ID == "" || t.ID == v.ID && t.Version == v.Version.Index) && v.Spec.Mode.Replicated.Replicas == 1 &&
+		c.Image == s.Registry+"/apps/"+j.App+"@"+j.Digest && c.ReadOnly && c.User == "1000:1000" && !c.Privileged &&
+		len(c.Command)+len(c.Args)+len(c.Env)+len(c.Groups)+len(c.Hosts) == 0 &&
+		len(c.Mounts)+len(c.Configs)+len(c.Secrets)+len(c.CapabilityAdd)+len(v.Endpoint.Ports) == 0 && slices.Contains(c.CapabilityDrop, "ALL") &&
+		len(spec.Networks) == 1 && spec.Networks[0].Target == t.Network &&
+		slices.Equal(spec.Placement.Constraints, []string{"node.id==" + s.Node}) &&
+		limits.NanoCPUs == 1e9 && limits.MemoryBytes == 384<<20 && limits.Pids == 128
+}
+
+// An operation has a deterministic name. After a lost acknowledgement only
+// adopt a service that matches the complete platform binding.
+func (s Swarm) Start(ctx context.Context, j Job) (Target, error) {
+	var t Target
+	if !uuid.MatchString(j.App) || !uuid.MatchString(j.Service) || !uuid.MatchString(j.Operation) || !digest.MatchString(j.Digest) || j.Cluster != "" && j.Cluster != s.Cluster {
+		return t, stale
+	}
+	actual, err := docker(ctx, "info", "--format", "{{.Swarm.Cluster.ID}}")
+	if err != nil || actual != s.Cluster {
+		return t, stale
+	}
+	t.Cluster = actual
+	if j.Previous != "" {
+		var old service
+		if inspect(ctx, "service", j.Previous, &old) != nil || old.ID != j.Previous || old.Spec.Labels[owner] != j.Service {
+			return t, errors.New("binding mismatch")
+		}
+	}
+	if t.Network, err = s.network(ctx, j); err != nil {
+		return t, errors.New("network")
+	}
+	name := "dp-web-" + j.Operation
+	var v service
+	if err = inspect(ctx, "service", name, &v); err != nil {
+		_, createErr := docker(ctx, "service", "create", "--detach=true", "--name", name,
+			"--label", owner+"="+j.Service, "--label", operation+"="+j.Operation, "--with-registry-auth", "--no-resolve-image",
+			"--constraint", "node.id=="+s.Node, "--network", t.Network, "--replicas", "1",
+			"--limit-cpu", "1", "--limit-memory", "384M", "--limit-pids", "128",
+			"--cap-drop", "ALL", "--user", "1000:1000", "--read-only", "--log-driver", "none",
+			"--restart-condition", "on-failure", "--restart-delay", "3s", "--restart-max-attempts", "2",
+			s.Registry+"/apps/"+j.App+"@"+j.Digest)
+		if err = inspect(ctx, "service", name, &v); err != nil {
+			return t, fmt.Errorf("create service: %v", createErr)
+		}
+	}
+	if !s.validate(j, t, v) {
+		return t, errors.New("spec mismatch")
+	}
+	t.ID = v.ID
+	t.Version = v.Version.Index
+	return t, nil
+}
+
+func (s Swarm) Observe(ctx context.Context, j Job, t Target) (Target, error) {
+	var v service
+	if inspect(ctx, "service", t.ID, &v) != nil || !s.validate(j, t, v) {
+		return t, stale
+	}
+	for _, vip := range v.Endpoint.VirtualIPs {
+		if vip.NetworkID == t.Network {
+			addr, err := netip.ParsePrefix(vip.Addr)
+			if err != nil || !addr.Addr().IsPrivate() || !addr.Addr().Is4() {
+				return t, stale
+			}
+			if t.IP != "" && t.IP != addr.Addr().String() {
+				return t, stale
+			}
+			t.IP = addr.Addr().String()
+		}
+	}
+	raw, err := docker(ctx, "service", "ps", "--no-trunc", "--filter", "desired-state=running", "-q", t.ID)
+	if err != nil || t.IP == "" || !dockerID.MatchString(raw) {
+		return t, errors.New("waiting for task")
+	}
+	var task struct {
+		ID, ServiceID, NodeID string
+		Status                struct{ State string }
+		Spec                  struct{ ContainerSpec struct{ Image string } }
+	}
+	data, err := docker(ctx, "inspect", "--type", "task", "--format", "{{json .}}", raw)
+	if err != nil || json.Unmarshal([]byte(data), &task) != nil || task.Status.State != "running" {
+		return t, errors.New("task not running")
+	}
+	if task.ID != raw || task.ServiceID != t.ID || task.NodeID != s.Node || task.Spec.ContainerSpec.Image != v.Spec.TaskTemplate.ContainerSpec.Image || t.Task != "" && t.Task != task.ID {
+		return t, stale
+	}
+	t.Task = task.ID
+	return t, nil
+}
+
+func (s Swarm) Remove(ctx context.Context, j Job, id string) error {
+	var v service
+	if !dockerID.MatchString(id) || inspect(ctx, "service", id, &v) != nil || v.ID != id || v.Spec.Labels[owner] != j.Service ||
+		v.Spec.Labels[operation] != j.Operation || v.Spec.Name != "dp-web-"+j.Operation {
+		return stale
+	}
+	_, err := docker(ctx, "service", "rm", id)
+	return err
+}

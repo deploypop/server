@@ -30,14 +30,16 @@ var (
 )
 
 type Service struct {
-	sessions      *auth.Service
-	db            auth.DB
-	root          string
-	slots         chan struct{}
-	WorkerEnabled bool
+	sessions         *auth.Service
+	db               auth.DB
+	root             string
+	slots            chan struct{}
+	WorkerEnabled    bool
+	PublisherEnabled bool
 }
 
 type App struct {
+	Latest       string `json:"latest_release_id,omitempty"`
 	ID           string `json:"app_id"`
 	Name         string `json:"name"`
 	Hostname     string `json:"hostname"`
@@ -55,22 +57,26 @@ type Register struct {
 	Replace string `json:"replace_release_id,omitempty"`
 }
 type Release struct {
-	Image     string    `json:"image_digest,omitempty"`
-	Error     string    `json:"error_code,omitempty"`
-	Worker    bool      `json:"build_enabled,omitempty"`
-	Hits      int       `json:"cache_hits"`
-	Downloads int       `json:"downloads"`
-	Millis    int64     `json:"build_ms"`
-	ID        string    `json:"release_id"`
-	AppID     string    `json:"app_id"`
-	Ordinal   int64     `json:"ordinal"`
-	Status    string    `json:"status"`
-	Runtime   string    `json:"runtime"`
-	SHA       string    `json:"source_sha256"`
-	Bytes     int64     `json:"size_bytes"`
-	Expires   time.Time `json:"upload_expires_at"`
-	Path      string    `json:"upload_path,omitempty"`
-	Verified  string    `json:"verified_release_id,omitempty"`
+	Publisher bool       `json:"publisher_enabled,omitempty"`
+	URL       string     `json:"url,omitempty"`
+	Current   int64      `json:"verified_ordinal,omitempty"`
+	Restored  int64      `json:"restored_from,omitempty"`
+	Image     string     `json:"image_digest,omitempty"`
+	Error     string     `json:"error_code,omitempty"`
+	Worker    bool       `json:"build_enabled,omitempty"`
+	Hits      int        `json:"cache_hits"`
+	Downloads int        `json:"downloads"`
+	Millis    int64      `json:"build_ms"`
+	ID        string     `json:"release_id"`
+	AppID     string     `json:"app_id"`
+	Ordinal   int64      `json:"ordinal"`
+	Status    string     `json:"status"`
+	Runtime   string     `json:"runtime"`
+	SHA       string     `json:"source_sha256,omitempty"`
+	Bytes     int64      `json:"size_bytes,omitempty"`
+	Expires   *time.Time `json:"upload_expires_at,omitempty"`
+	Path      string     `json:"upload_path,omitempty"`
+	Verified  string     `json:"verified_release_id,omitempty"`
 }
 
 func fingerprint(v any) []byte {
@@ -116,7 +122,7 @@ func (s *Service) Create(ctx context.Context, token, key string, in Create) (App
 	return out, err
 }
 
-const appQuery = `SELECT a.id::text,a.name,s.hostname,coalesce(r.id::text,''),coalesce(r.status,''),coalesce(s.verified_release_id::text,'')
+const appQuery = `SELECT coalesce((SELECT id::text FROM releases WHERE service_id=s.id AND runtime IS NOT NULL ORDER BY ordinal DESC LIMIT 1),''),a.id::text,a.name,s.hostname,coalesce(r.id::text,''),coalesce(r.status,''),coalesce(s.verified_release_id::text,'')
  FROM apps a JOIN services s ON s.app_id=a.id
  LEFT JOIN releases r ON r.service_id=s.id AND r.status IN ('uploading','queued','building','built','deploying','verifying')
  WHERE a.workspace_id=$1 AND a.status='active'`
@@ -126,7 +132,7 @@ func app(ctx context.Context, tx pgx.Tx, me auth.Identity, id string) (App, erro
 	if !validID.MatchString(id) {
 		return out, auth.ErrNotFound
 	}
-	err := tx.QueryRow(ctx, appQuery+" AND a.id=$2", me.WorkspaceID, id).Scan(&out.ID, &out.Name, &out.Hostname, &out.Active, &out.ActiveStatus, &out.Verified)
+	err := tx.QueryRow(ctx, appQuery+" AND a.id=$2", me.WorkspaceID, id).Scan(&out.Latest, &out.ID, &out.Name, &out.Hostname, &out.Active, &out.ActiveStatus, &out.Verified)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = auth.ErrNotFound
 	}
@@ -165,11 +171,12 @@ func release(ctx context.Context, tx pgx.Tx, me auth.Identity, id string) (Relea
   CASE WHEN r.status<>'uploading' THEN r.status
        WHEN r.upload_lease_until>clock_timestamp() THEN 'uploading'
        WHEN r.upload_expires_at<=clock_timestamp() THEN 'expired'
-       ELSE 'waiting_upload' END, r.runtime,substr(r.source_digest,8),r.source_bytes,r.upload_expires_at,coalesce(r.image_digest,''),coalesce(r.error_code,''),coalesce(r.cache_hits,0),coalesce(r.downloads,0),coalesce(r.build_ms,0),
+       ELSE 'waiting_upload' END, r.runtime,coalesce(substr(r.source_digest,8),''),coalesce(r.source_bytes,0),r.upload_expires_at,
+ coalesce(s.site_url,''),coalesce((select ordinal from releases where id=s.verified_release_id),0),coalesce((select ordinal from releases where id=r.restore_from),0),coalesce(r.image_digest,''),coalesce(r.error_code,''),coalesce(r.cache_hits,0),coalesce(r.downloads,0),coalesce(r.build_ms,0),
   coalesce(s.verified_release_id::text,'')
  FROM releases r JOIN services s ON s.id=r.service_id JOIN apps a ON a.id=s.app_id
  WHERE r.id=$1 AND r.workspace_id=$2 AND a.status='active' AND r.runtime IS NOT NULL`, id, me.WorkspaceID).
-		Scan(&r.ID, &r.AppID, &r.Ordinal, &r.Status, &r.Runtime, &r.SHA, &r.Bytes, &r.Expires, &r.Image, &r.Error, &r.Hits, &r.Downloads, &r.Millis, &r.Verified)
+		Scan(&r.ID, &r.AppID, &r.Ordinal, &r.Status, &r.Runtime, &r.SHA, &r.Bytes, &r.Expires, &r.URL, &r.Current, &r.Restored, &r.Image, &r.Error, &r.Hits, &r.Downloads, &r.Millis, &r.Verified)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, auth.ErrNotFound
 	}

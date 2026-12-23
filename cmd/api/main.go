@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -56,7 +57,25 @@ func run() error {
 	} else {
 		slog.Info("source upload disabled: no private source directory")
 	}
-	done := make(chan error, 2)
+	done := make(chan error, 3)
+	if socket := os.Getenv("DEPLOYPOP_ROUTE_SOCKET"); socket != "" {
+		dir, err := os.Lstat(filepath.Dir(socket))
+		if uploads == nil || !filepath.IsAbs(socket) || err != nil || !dir.IsDir() || dir.Mode().Perm()&0077 != 0 {
+			return errors.New("private routing directory required")
+		}
+		ln, err := net.Listen("unix", socket)
+		if err != nil {
+			return err
+		}
+		defer ln.Close()
+		if err = os.Chmod(socket, 0600); err != nil {
+			return err
+		}
+		uploads.PublisherEnabled = true
+		router := &http.Server{Handler: uploads.Routes(), ReadTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second, IdleTimeout: 30 * time.Second}
+		defer router.Close()
+		go func() { done <- router.Serve(ln) }()
+	}
 	if worker := os.Getenv("DEPLOYPOP_AGENT_ADDR"); worker != "" {
 		if uploads == nil || !build.Local(worker) {
 			return errors.New("worker requires source storage and a loopback listener")

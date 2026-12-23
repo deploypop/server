@@ -38,6 +38,6 @@ rect.box,path {stroke:#111;stroke-width:2;fill:none}
 <text class="sub" x="580" y="642">当前是否在线由运行观测单独判断。</text>
 <path d="M38 673H1064"/>
 <text x="40" y="716" class="heading">已接通</text>
-<text x="190" y="715">绑定与上传 → 领取任务 → 隔离构建 → 推送镜像 → 核对摘要</text>
-<text x="190" y="757" class="sub">已登记部署任务。发布器和线上版本验收仍待接入。</text>
+<text x="190" y="715">上传 → 隔离构建 → 启动候选 → 原址验收 → 确认版本</text>
+<text x="190" y="757" class="sub">私有环境已实测。失败保留旧版，回滚复用已验收镜像。</text>
 </svg>
