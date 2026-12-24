@@ -208,6 +208,13 @@ func workerTests(t *testing.T, db *Store, s *publish.Service, token string, in p
 					t.Fatal("dropped or changed storage", err)
 				}
 			}
+			replay := in
+			replay.Migration = strings.Repeat("a", 64)
+			s.PublisherEnabled = true
+			if _, err = s.Register(ctx, token, a.ID, key+"replay", replay); !errors.Is(err, publish.ErrConflict) {
+				t.Fatal("permitted import over reserved binding", err)
+			}
+			s.PublisherEnabled = false
 			got, err := s.Get(ctx, token, a.ID)
 			must(err)
 			if got.SQLite != "app.db" {
@@ -281,6 +288,13 @@ func workerTests(t *testing.T, db *Store, s *publish.Service, token string, in p
 					t.Fatal("dropped or changed database", err)
 				}
 			}
+			replay := in
+			replay.Migration = strings.Repeat("a", 64)
+			s.PublisherEnabled = true
+			if _, err = s.Register(ctx, token, a.ID, key+"replay", replay); !errors.Is(err, publish.ErrConflict) {
+				t.Fatal("permitted import over reserved binding", err)
+			}
+			s.PublisherEnabled = false
 			got, err := s.Get(ctx, token, a.ID)
 			must(err)
 			if got.Engine != engine {

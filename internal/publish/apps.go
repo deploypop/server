@@ -40,28 +40,33 @@ type Service struct {
 }
 
 type App struct {
-	Engine       string `json:"database_engine,omitempty"`
-	SQLite       string `json:"sqlite_file,omitempty"`
-	Latest       string `json:"latest_release_id,omitempty"`
-	ID           string `json:"app_id"`
-	Name         string `json:"name"`
-	Hostname     string `json:"hostname"`
-	Active       string `json:"active_release_id,omitempty"`
-	ActiveStatus string `json:"active_status,omitempty"`
-	Verified     string `json:"verified_release_id,omitempty"`
+	ImportBlocked bool   `json:"migration_blocked,omitempty"`
+	AttachmentDir string `json:"attachment_dir,omitempty"`
+	Engine        string `json:"database_engine,omitempty"`
+	SQLite        string `json:"sqlite_file,omitempty"`
+	Latest        string `json:"latest_release_id,omitempty"`
+	ID            string `json:"app_id"`
+	Name          string `json:"name"`
+	Hostname      string `json:"hostname"`
+	Active        string `json:"active_release_id,omitempty"`
+	ActiveStatus  string `json:"active_status,omitempty"`
+	Verified      string `json:"verified_release_id,omitempty"`
 }
 type Create struct {
 	Name string `json:"name"`
 }
 type Register struct {
-	Engine  string `json:"database_engine,omitempty"`
-	SQLite  string `json:"sqlite_file,omitempty"`
-	Runtime string `json:"runtime"`
-	SHA     string `json:"source_sha256"`
-	Bytes   int64  `json:"size_bytes"`
-	Replace string `json:"replace_release_id,omitempty"`
+	Migration string `json:"migration_sha256,omitempty"`
+	Engine    string `json:"database_engine,omitempty"`
+	SQLite    string `json:"sqlite_file,omitempty"`
+	Runtime   string `json:"runtime"`
+	SHA       string `json:"source_sha256"`
+	Bytes     int64  `json:"size_bytes"`
+	Replace   string `json:"replace_release_id,omitempty"`
 }
 type Release struct {
+	Migration string     `json:"migration_sha256,omitempty"`
+	Received  bool       `json:"migration_received,omitempty"`
 	Engine    string     `json:"database_engine,omitempty"`
 	SQLite    string     `json:"sqlite_file,omitempty"`
 	Publisher bool       `json:"publisher_enabled,omitempty"`
@@ -129,7 +134,9 @@ func (s *Service) Create(ctx context.Context, token, key string, in Create) (App
 	return out, err
 }
 
-const appQuery = `SELECT coalesce((SELECT engine FROM service_databases WHERE service_id=s.id),''),coalesce((SELECT sqlite_file FROM service_storage WHERE service_id=s.id),''),coalesce((SELECT id::text FROM releases WHERE service_id=s.id AND runtime IS NOT NULL ORDER BY ordinal DESC LIMIT 1),''),a.id::text,a.name,s.hostname,coalesce(r.id::text,''),coalesce(r.status,''),coalesce(s.verified_release_id::text,'')
+const appQuery = `SELECT EXISTS(SELECT FROM service_imports i JOIN releases ri ON ri.id=i.release_id WHERE i.service_id=s.id AND i.ready_at IS NULL AND ri.status='failed'),
+ coalesce((SELECT attachment_dir FROM service_imports WHERE service_id=s.id AND ready_at IS NOT NULL),''),
+ coalesce((SELECT engine FROM service_databases WHERE service_id=s.id),''),coalesce((SELECT sqlite_file FROM service_storage WHERE service_id=s.id),''),coalesce((SELECT id::text FROM releases WHERE service_id=s.id AND runtime IS NOT NULL ORDER BY ordinal DESC LIMIT 1),''),a.id::text,a.name,s.hostname,coalesce(r.id::text,''),coalesce(r.status,''),coalesce(s.verified_release_id::text,'')
  FROM apps a JOIN services s ON s.app_id=a.id
  LEFT JOIN releases r ON r.service_id=s.id AND r.status IN ('uploading','queued','building','built','deploying','verifying')
  WHERE a.workspace_id=$1 AND a.status='active'`
@@ -139,7 +146,7 @@ func app(ctx context.Context, tx pgx.Tx, me auth.Identity, id string) (App, erro
 	if !validID.MatchString(id) {
 		return out, auth.ErrNotFound
 	}
-	err := tx.QueryRow(ctx, appQuery+" AND a.id=$2", me.WorkspaceID, id).Scan(&out.Engine, &out.SQLite, &out.Latest, &out.ID, &out.Name, &out.Hostname, &out.Active, &out.ActiveStatus, &out.Verified)
+	err := tx.QueryRow(ctx, appQuery+" AND a.id=$2", me.WorkspaceID, id).Scan(&out.ImportBlocked, &out.AttachmentDir, &out.Engine, &out.SQLite, &out.Latest, &out.ID, &out.Name, &out.Hostname, &out.Active, &out.ActiveStatus, &out.Verified)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = auth.ErrNotFound
 	}
@@ -174,7 +181,7 @@ func release(ctx context.Context, tx pgx.Tx, me auth.Identity, id string) (Relea
 	if !validID.MatchString(id) {
 		return r, auth.ErrNotFound
 	}
-	err := tx.QueryRow(ctx, `SELECT coalesce(r.database_engine,''),coalesce(r.sqlite_file,''),r.id::text,a.id::text,r.ordinal,
+	err := tx.QueryRow(ctx, `SELECT coalesce(r.migration_sha256,''),r.migration_received,coalesce(r.database_engine,''),coalesce(r.sqlite_file,''),r.id::text,a.id::text,r.ordinal,
   CASE WHEN r.status<>'uploading' THEN r.status
        WHEN r.upload_lease_until>clock_timestamp() THEN 'uploading'
        WHEN r.upload_expires_at<=clock_timestamp() THEN 'expired'
@@ -183,7 +190,7 @@ func release(ctx context.Context, tx pgx.Tx, me auth.Identity, id string) (Relea
   coalesce(s.verified_release_id::text,'')
  FROM releases r JOIN services s ON s.id=r.service_id JOIN apps a ON a.id=s.app_id
  WHERE r.id=$1 AND r.workspace_id=$2 AND a.status='active' AND r.runtime IS NOT NULL`, id, me.WorkspaceID).
-		Scan(&r.Engine, &r.SQLite, &r.ID, &r.AppID, &r.Ordinal, &r.Status, &r.Runtime, &r.SHA, &r.Bytes, &r.Expires, &r.URL, &r.Current, &r.Restored, &r.Image, &r.Error, &r.Hits, &r.Downloads, &r.Millis, &r.Verified)
+		Scan(&r.Migration, &r.Received, &r.Engine, &r.SQLite, &r.ID, &r.AppID, &r.Ordinal, &r.Status, &r.Runtime, &r.SHA, &r.Bytes, &r.Expires, &r.URL, &r.Current, &r.Restored, &r.Image, &r.Error, &r.Hits, &r.Downloads, &r.Millis, &r.Verified)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, auth.ErrNotFound
 	}
@@ -208,6 +215,9 @@ func (s *Service) Register(ctx context.Context, token, appID, key string, in Reg
 		return Release{}, auth.ErrNotFound
 	}
 	if !validKey.MatchString(key) || !validDigest.MatchString(in.SHA) || in.Bytes < 1 || (in.Replace != "" && !validID.MatchString(in.Replace)) {
+		return Release{}, auth.ErrInvalid
+	}
+	if in.Migration != "" && (!validDigest.MatchString(in.Migration) || in.Engine == "" && in.SQLite == "" || !s.PublisherEnabled) {
 		return Release{}, auth.ErrInvalid
 	}
 	if in.Bytes > MaxZIP {
@@ -248,7 +258,11 @@ func (s *Service) Register(ctx context.Context, token, appID, key string, in Reg
 		}
 		var mismatch bool
 		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM service_storage WHERE service_id=$1 AND sqlite_file<>$2)
- OR EXISTS(SELECT FROM service_databases WHERE service_id=$1 AND engine<>$3)`, service, in.SQLite, in.Engine).Scan(&mismatch); err != nil {
+ OR EXISTS(SELECT FROM service_databases WHERE service_id=$1 AND engine<>$3)
+ OR EXISTS(SELECT FROM service_imports WHERE service_id=$1 AND ready_at IS NULL)
+ OR ($4<>'' AND (EXISTS(SELECT FROM services WHERE id=$1 AND (generation<>0 OR verified_release_id IS NOT NULL))
+ OR EXISTS(SELECT FROM service_storage WHERE service_id=$1) OR EXISTS(SELECT FROM service_databases WHERE service_id=$1)
+ OR EXISTS(SELECT FROM service_imports WHERE service_id=$1)))`, service, in.SQLite, in.Engine, in.Migration).Scan(&mismatch); err != nil {
 			return err
 		}
 		if mismatch {
@@ -269,9 +283,9 @@ func (s *Service) Register(ctx context.Context, token, appID, key string, in Reg
 		if pending >= 10 {
 			return auth.ErrLimited
 		}
-		err = tx.QueryRow(ctx, `INSERT INTO releases(workspace_id,service_id,actor_id,session_id,ordinal,request_key,request_hash,runtime,source_digest,source_bytes,policy_version,status,upload_expires_at,sqlite_file,database_engine)
-   SELECT $1,$2,$3,$4,coalesce(max(ordinal),0)+1,$5,$6,$7,$8,$9,1,'uploading',now()+interval '15 minutes',nullif($10,''),nullif($11,'')
-   FROM releases WHERE service_id=$2 RETURNING id::text`, me.WorkspaceID, service, me.UserID, me.SessionID, key, hash, in.Runtime, "sha256:"+in.SHA, in.Bytes, in.SQLite, in.Engine).Scan(&id)
+		err = tx.QueryRow(ctx, `INSERT INTO releases(workspace_id,service_id,actor_id,session_id,ordinal,request_key,request_hash,runtime,source_digest,source_bytes,policy_version,status,upload_expires_at,sqlite_file,database_engine,migration_sha256)
+   SELECT $1,$2,$3,$4,coalesce(max(ordinal),0)+1,$5,$6,$7,$8,$9,1,'uploading',now()+interval '15 minutes',nullif($10,''),nullif($11,''),nullif($12,'')
+   FROM releases WHERE service_id=$2 RETURNING id::text`, me.WorkspaceID, service, me.UserID, me.SessionID, key, hash, in.Runtime, "sha256:"+in.SHA, in.Bytes, in.SQLite, in.Engine, in.Migration).Scan(&id)
 		if err != nil {
 			return err
 		}

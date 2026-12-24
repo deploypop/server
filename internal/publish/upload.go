@@ -59,6 +59,9 @@ func (s *Service) claim(ctx context.Context, token, id string, size int64) (clai
 		case "queued", "building", "built", "deploying", "verifying", "verified":
 			return nil
 		case "waiting_upload":
+			if c.Migration != "" && !c.Received {
+				return ErrConflict
+			}
 		default:
 			return ErrConflict
 		}
@@ -197,4 +200,86 @@ func (s *Service) save(c claim, body io.Reader) error {
 		_ = os.Remove(path)
 	}
 	return err
+}
+
+const MaxMigration = 64 << 20
+
+// Migrate admits an opaque snapshot separately from build inputs. The agent
+// has no route for these objects. Recheck session and release after transfer.
+func (s *Service) Migrate(ctx context.Context, token, id string, size int64, body io.Reader) (Release, error) {
+	var out Release
+	if size > MaxMigration {
+		return out, ErrLarge
+	}
+	if size < 1 {
+		return out, ErrContent
+	}
+	select {
+	case s.slots <- struct{}{}:
+		defer func() { <-s.slots }()
+	default:
+		return out, auth.ErrLimited
+	}
+	check := func(b []byte) error {
+		return s.sessions.WithIdentity(ctx, token, func(tx pgx.Tx, me auth.Identity) error {
+			var err error
+			out, err = release(ctx, tx, me, id)
+			if err != nil {
+				return err
+			}
+			if out.Status == "expired" {
+				return ErrExpired
+			}
+			if out.Status != "waiting_upload" || out.Migration == "" {
+				return ErrConflict
+			}
+			if b == nil {
+				return nil
+			}
+			hash := sha256.Sum256(b)
+			if hex.EncodeToString(hash[:]) != out.Migration {
+				return ErrContent
+			}
+			tag, err := tx.Exec(ctx, `UPDATE releases SET migration_received=true WHERE id=$1 AND workspace_id=$2
+ AND session_id=$3 AND status='uploading' AND upload_expires_at>clock_timestamp() AND upload_lease_until IS NULL`, id, me.WorkspaceID, me.SessionID)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return ErrConflict
+			}
+			name := filepath.Join(s.root, id+".import")
+			f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+			if errors.Is(err, os.ErrExist) {
+				old, e := os.ReadFile(name)
+				if e != nil || sha256.Sum256(old) != hash {
+					return ErrConflict
+				}
+			} else {
+				if err != nil {
+					return err
+				}
+				_, err = f.Write(b)
+				if err == nil {
+					err = f.Sync()
+				}
+				closeErr := f.Close()
+				if err != nil || closeErr != nil {
+					os.Remove(name)
+					return errors.Join(err, closeErr)
+				}
+			}
+			out.Received = true
+			return nil
+		})
+	}
+	if err := check(nil); err != nil {
+		return out, err
+	}
+	b, err := io.ReadAll(io.LimitReader(body, size+1))
+	if err != nil || int64(len(b)) != size {
+		return out, ErrContent
+	}
+	err = check(b)
+	return out, err
 }

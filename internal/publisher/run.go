@@ -65,6 +65,20 @@ func (p *Publisher) probe(ctx context.Context, site string, j Job, key string) b
 func (p *Publisher) Process(ctx context.Context, j Job) (code string, failure error) {
 	ctx, cancel := context.WithTimeout(ctx, 115*time.Second)
 	defer cancel()
+	var packet *snapshot
+	if j.Migration != "" && !j.Imported {
+		var err error
+		if packet, err = p.beginImport(ctx, &j); err != nil {
+			return "MIGRATION_FAILED", stale
+		}
+	} else if j.ImportID != "" && !j.Imported {
+		return "MIGRATION_FAILED", stale
+	}
+	if j.Attach != "" && j.Imported {
+		if !j.validAttachment() || p.Swarm.ensureVolume(ctx, j.attachmentVolume(), j.Service, j.ImportID, true) != nil {
+			return "STORAGE_FAILED", stale
+		}
+	}
 	if j.Engine != "" {
 		if err := p.prepareDatabase(ctx, &j); err != nil {
 			return "DATABASE_FAILED", err
@@ -80,6 +94,11 @@ func (p *Publisher) Process(ctx context.Context, j Job) (code string, failure er
 		}()
 		if err := p.prepare(ctx, &j); err != nil {
 			return "STORAGE_FAILED", err
+		}
+	}
+	if packet != nil {
+		if err := p.restore(ctx, j, packet); err != nil {
+			return "MIGRATION_FAILED", err
 		}
 	}
 	t, err := p.Swarm.Start(ctx, j)

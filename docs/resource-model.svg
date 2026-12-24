@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="926" viewBox="0 0 1100 926" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1040" viewBox="0 0 1100 1040" role="img" aria-labelledby="title desc">
 <title id="title">DeployPop · 应用归属与发布记录</title>
 <desc id="desc">同一工作区里的两个工具各有独立的服务。询价工具的第二版构建失败，第一版仍为已验证版本。运行状态和日志取自已验收版本，重启不会新增发布。询价工具按服务保留 SQLite 和附件。工时工具绑定独立业务库。</desc>
-<rect width="1100" height="926" fill="white"/>
+<rect width="1100" height="1040" fill="white"/>
 <style>
 text {font:21px 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif; fill:#111}
 .heading {font-size:27px;font-weight:700}
@@ -44,4 +44,8 @@ rect.box,path {stroke:#111;stroke-width:2;fill:none}
 <text x="40" y="832" class="heading">单机实测</text>
 <text x="190" y="830" class="sub">询价工具主站 → 独立 data/ 卷 → SQLite 与附件随服务保留。更新先停旧版，再挂原卷。</text>
 <text x="190" y="881" class="sub">工时工具主站 → 独立 MySQL 或 PostgreSQL → 业务库与账号随服务保留，应用容器可重建。</text>
+<path d="M38 914H1064"/>
+<text x="40" y="962" class="heading">首次导入</text>
+<text x="190" y="960" class="sub">本机快照与附件 → 单独上传 → 写入新库和服务卷 → 内容校验 → 启动候选</text>
+<text x="190" y="1003" class="sub">导入记录随逻辑服务保留。更新与回滚复用原数据，导入中断后禁止重复写入。</text>
 </svg>

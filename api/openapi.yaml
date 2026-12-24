@@ -301,6 +301,10 @@ paths:
                   type: string
                   pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,62}[.](db|sqlite|sqlite3)$'
                   description: Node only. File basename inside the service data directory. Keep unchanged on updates.
+                migration_sha256:
+                  type: string
+                  pattern: '^[a-f0-9]{64}$'
+                  description: Optional first import only. Requires a managed database or SQLite and an enabled publisher. Upload the snapshot before the source.
                 source_sha256: {$ref: '#/components/schemas/SourceDigest'}
                 size_bytes: {type: integer, minimum: 1, maximum: 26214400}
                 replace_release_id:
@@ -321,6 +325,25 @@ paths:
         - {$ref: '#/components/parameters/ReleaseID'}
       responses:
         '200': {$ref: '#/components/responses/Release'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/releases/{id}/migration:
+    put:
+      operationId: uploadMigration
+      description: Send the registered v1 snapshot with Content-Length, up to 64 MiB. UTF-8 JSON bytes with version 1, engine (sqlite, mysql or postgresql), directory (empty, uploads, attachments or media), database (base64), digest and files (path, bytes in base64, digest). See docs/publisher.md for digest rules. Only the registering session can upload. Acceptance is not proof of import.
+      security: [{bearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/ReleaseID'}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream: {}
+      responses:
+        '202': {$ref: '#/components/responses/Release'}
+        '409': {$ref: '#/components/responses/Error'}
+        '410': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
         default: {$ref: '#/components/responses/Error'}
   /v1/releases/{id}/source:
     put:
@@ -381,6 +404,8 @@ components:
         hostname: {type: string, description: Reserved name only. No live URL is implied.}
         database_engine: {type: string, enum: [mysql, postgresql], readOnly: true}
         sqlite_file: {type: string, description: Reserved SQLite file basename for this app, readOnly: true}
+        migration_blocked: {type: boolean, readOnly: true, description: A failed initial import has quarantined the target.}
+        attachment_dir: {type: string, enum: [uploads, attachments, media], readOnly: true}
         latest_release_id: {type: string, format: uuid}
         active_release_id: {type: string, format: uuid}
         active_status: {type: string, enum: [uploading, queued, building, built, deploying, verifying]}
@@ -396,6 +421,8 @@ components:
         runtime: {$ref: '#/components/schemas/Runtime'}
         database_engine: {type: string, enum: [mysql, postgresql], readOnly: true}
         sqlite_file: {type: string, description: Requested logical SQLite file name, readOnly: true}
+        migration_sha256: {$ref: '#/components/schemas/SourceDigest'}
+        migration_received: {type: boolean, readOnly: true}
         source_sha256: {$ref: '#/components/schemas/SourceDigest'}
         size_bytes: {type: integer}
         upload_expires_at: {type: string, format: date-time}

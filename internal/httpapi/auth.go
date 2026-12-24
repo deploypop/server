@@ -26,7 +26,11 @@ func route(m *http.ServeMux, pattern string, code int, f handler) {
 		if r.Method == "PUT" {
 			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(5 * time.Minute))
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(6 * time.Minute))
-			r.Body = http.MaxBytesReader(w, r.Body, publish.MaxZIP)
+			limit := int64(publish.MaxZIP)
+			if pattern == "PUT /v1/releases/{id}/migration" {
+				limit = publish.MaxMigration
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		} else {
 			r.Body = http.MaxBytesReader(w, r.Body, 4096)
 		}

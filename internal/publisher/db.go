@@ -13,6 +13,8 @@ import (
 )
 
 type Job struct {
+	Migration, ImportID, Attach                                string
+	Imported                                                   bool
 	Engine, Database, Instance, Secret, DBHost                 string
 	SQLite, Volume                                             string
 	ID, Operation, Release, Service, App, Digest, Lease, Probe string
@@ -43,10 +45,13 @@ func (q Queue) Claim(ctx context.Context) (Job, error) {
 		var allowed bool
 		var attempt int
 		err := tx.QueryRow(ctx, `SELECT j.id::text,j.operation_id::text,r.id::text,s.id::text,a.id::text,r.image_digest,s.generation,
- coalesce(s.cluster_id,''),coalesce(s.network_ref,''),coalesce(s.swarm_service_id,''),coalesce(r.sqlite_file,''),coalesce(r.database_engine,''),j.attempt,(`+authorized+`)`+binding+`
+ coalesce(s.cluster_id,''),coalesce(s.network_ref,''),coalesce(s.swarm_service_id,''),coalesce(r.sqlite_file,''),coalesce(r.database_engine,''),coalesce(r.migration_sha256,''),
+ coalesce((SELECT id::text FROM service_imports WHERE service_id=s.id),''),
+ coalesce((SELECT attachment_dir FROM service_imports WHERE service_id=s.id),''),
+ EXISTS(SELECT FROM service_imports WHERE service_id=s.id AND ready_at IS NOT NULL),j.attempt,(`+authorized+`)`+binding+`
  WHERE j.kind='deploy' AND ((j.state='queued' AND r.status='built' AND j.not_before<=now()) OR
  (j.state='leased' AND r.status IN ('deploying','verifying') AND j.lease_until<=clock_timestamp()))
- ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j,r,s SKIP LOCKED`).Scan(&job.ID, &job.Operation, &job.Release, &job.Service, &job.App, &job.Digest, &job.Generation, &job.Cluster, &job.Network, &job.Previous, &job.SQLite, &job.Engine, &attempt, &allowed)
+ ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j,r,s SKIP LOCKED`).Scan(&job.ID, &job.Operation, &job.Release, &job.Service, &job.App, &job.Digest, &job.Generation, &job.Cluster, &job.Network, &job.Previous, &job.SQLite, &job.Engine, &job.Migration, &job.ImportID, &job.Attach, &job.Imported, &attempt, &allowed)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -77,8 +82,8 @@ func (q Queue) guard(ctx context.Context, j Job, f func(pgx.Tx) error) error {
 		err := tx.QueryRow(ctx, `SELECT (`+authorized+`)`+binding+`
  WHERE j.id=$1 AND j.lease_owner=$2 AND j.state='leased' AND j.lease_until>clock_timestamp()
  AND j.operation_id=$3 AND j.kind='deploy' AND r.id=$4 AND r.image_digest=$5 AND s.generation=$6
- AND s.id=$7 AND a.id=$8 AND coalesce(r.sqlite_file,'')=$9 AND coalesce(r.database_engine,'')=$10 AND r.status IN ('deploying','verifying') FOR UPDATE OF j,r,s FOR SHARE OF a,w,m,u,c`,
-			j.ID, j.Lease, j.Operation, j.Release, j.Digest, j.Generation, j.Service, j.App, j.SQLite, j.Engine).Scan(&ok)
+ AND s.id=$7 AND a.id=$8 AND coalesce(r.sqlite_file,'')=$9 AND coalesce(r.database_engine,'')=$10 AND coalesce(r.migration_sha256,'')=$11 AND r.status IN ('deploying','verifying') FOR UPDATE OF j,r,s FOR SHARE OF a,w,m,u,c`,
+			j.ID, j.Lease, j.Operation, j.Release, j.Digest, j.Generation, j.Service, j.App, j.SQLite, j.Engine, j.Migration).Scan(&ok)
 		if err != nil {
 			return err
 		}
@@ -137,6 +142,12 @@ func (q Queue) Trial(ctx context.Context, j Job) error {
 
 func (q Queue) Verified(ctx context.Context, j Job, t Target, site, hostname string) error {
 	return q.guard(ctx, j, func(tx pgx.Tx) error {
+		if j.Migration != "" || j.ImportID != "" {
+			var ok bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM service_imports WHERE service_id=$1 AND id::text=$2 AND ready_at IS NOT NULL AND attachment_dir=$3 AND ($4='' OR release_id=$5))`, j.Service, j.ImportID, j.Attach, j.Migration, j.Release).Scan(&ok); err != nil || !ok {
+				return stale
+			}
+		}
 		if j.SQLite != "" {
 			var ok bool
 			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM service_storage WHERE service_id=$1 AND id=$2 AND sqlite_file=$3 AND cluster_id=$4 AND initialized_at IS NOT NULL)", j.Service, j.Volume, j.SQLite, t.Cluster).Scan(&ok); err != nil {

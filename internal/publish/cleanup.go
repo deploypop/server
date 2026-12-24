@@ -61,7 +61,9 @@ func (s *Service) Sweep(ctx context.Context) error {
 			return err
 		}
 		rows, err := tx.Query(ctx, `SELECT source_ref FROM releases WHERE source_ref IS NOT NULL AND source_expires_at>now()
-   UNION ALL SELECT candidate_ref FROM releases WHERE candidate_ref IS NOT NULL`)
+   UNION ALL SELECT id::text||'.import' FROM releases WHERE migration_sha256 IS NOT NULL
+ AND status IN ('uploading','queued','building','built','deploying','verifying') AND created_at>now()-interval '24 hours'
+ UNION ALL SELECT candidate_ref FROM releases WHERE candidate_ref IS NOT NULL`)
 		if err != nil {
 			return err
 		}
@@ -80,7 +82,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 	}
 	for _, entry := range entries {
 		k := entry.Name()
-		if !objectName.MatchString(k) || live[k] || !entry.Type().IsRegular() {
+		if !objectName.MatchString(k) && !(len(k) == 43 && validID.MatchString(k[:36]) && k[36:] == ".import") || live[k] || !entry.Type().IsRegular() {
 			continue
 		}
 		if err := os.Remove(filepath.Join(s.root, k)); err != nil && !errors.Is(err, os.ErrNotExist) {

@@ -50,6 +50,12 @@ func registerUpload(m *http.ServeMux, s *publish.Service) {
 		out.Publisher = s.PublisherEnabled
 		return out, err
 	})
+	route(m, "PUT /v1/releases/{id}/migration", 202, func(r *http.Request) (any, error) {
+		if r.Header.Get("Content-Type") != "application/octet-stream" || r.Header.Get("Content-Encoding") != "" {
+			return nil, auth.ErrInvalid
+		}
+		return s.Migrate(r.Context(), bearer(r), r.PathValue("id"), r.ContentLength, r.Body)
+	})
 	route(m, "PUT /v1/releases/{id}/source", 202, func(r *http.Request) (any, error) {
 		if r.Header.Get("Content-Type") != "application/zip" || r.Header.Get("Content-Encoding") != "" {
 			return nil, auth.ErrInvalid

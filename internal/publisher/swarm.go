@@ -18,6 +18,7 @@ var digest = regexp.MustCompile("^sha256:[a-f0-9]{64}$")
 var uuid = regexp.MustCompile("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
 
 type Swarm struct {
+	ImportDir                                       string
 	Registry, Cluster, Node, Gateway, WorkerContext string
 }
 
@@ -149,6 +150,12 @@ func (s Swarm) Start(ctx context.Context, j Job) (Target, error) {
 				return t, stale
 			}
 			args = append(args, "--mount", j.mount(), "--env", "DATA_DIR=/app/data")
+		}
+		if j.Attach != "" {
+			if !j.validAttachment() {
+				return t, stale
+			}
+			args = append(args, "--mount", j.attachmentMount())
 		}
 		image := s.Registry + "/apps/" + j.App + "@" + j.Digest
 		if j.Engine != "" {

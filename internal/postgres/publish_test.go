@@ -66,6 +66,9 @@ func publishTests(t *testing.T, db *Store) {
 		r.Header.Set("Content-Type", "application/json")
 		if bin {
 			r.Header.Set("Content-Type", "application/zip")
+			if strings.HasSuffix(path, "/migration") {
+				r.Header.Set("Content-Type", "application/octet-stream")
+			}
 		}
 		res, err := s.Client().Do(r)
 		if err != nil {
@@ -128,6 +131,50 @@ func publishTests(t *testing.T, db *Store) {
 	data := buf.Bytes()
 	sum := sha256.Sum256(data)
 	in := publish.Register{Runtime: "static", SHA: hex.EncodeToString(sum[:]), Bytes: int64(len(data))}
+	t.Run("private migration", func(t *testing.T) {
+		var target publish.App
+		const key = "test-migration-0001"
+		request("POST", apps, a.Token, key, create, 201, &target)
+		reg := in
+		payload := []byte("private binary snapshot")
+		reg.Migration = fmt.Sprintf("%x", sha256.Sum256(payload))
+		path := apps + "/" + target.ID + "/releases"
+		request("POST", path, a.Token, key, reg, 400, nil)
+		reg.Runtime = "node"
+		reg.Engine = "mysql"
+		request("POST", path, a.Token, key, reg, 400, nil)
+		p.PublisherEnabled = true
+		defer func() { p.PublisherEnabled = false }()
+		var release publish.Release
+		request("POST", path, a.Token, key, reg, 201, &release)
+		endpoint := "/v1/releases/" + release.ID + "/migration"
+		request("PUT", release.Path, a.Token, "", data, 409, nil)
+		request("PUT", endpoint, b.Token, "", payload, 404, nil)
+		request("PUT", endpoint, a.Token, "", payload[1:], 422, nil)
+		for i := 0; i < 2; i++ {
+			var receipt publish.Release
+			request("PUT", endpoint, a.Token, "", payload, 202, &receipt)
+			if !receipt.Received || receipt.Migration != reg.Migration {
+				t.Fatal("missing migration receipt")
+			}
+		}
+		if err := p.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got, e := os.ReadFile(dir + "/" + release.ID + ".import"); e != nil || !bytes.Equal(payload, got) {
+			t.Fatal("snapshot lost")
+		}
+		if _, err := db.pool.Exec(ctx, "UPDATE releases SET upload_expires_at=now()-interval '1 minute' WHERE id=$1", release.ID); err != nil {
+			t.Fatal(err)
+		}
+		request("PUT", endpoint, a.Token, "", payload, 410, nil)
+		if err := p.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(dir + "/" + release.ID + ".import"); !os.IsNotExist(err) {
+			t.Fatal("expired snapshot retained")
+		}
+	})
 	var r, r2 publish.Release
 	path := appPath + "/releases"
 	request("POST", path, b.Token, key, in, 404, nil)

@@ -58,6 +58,16 @@ func (j Job) mount() string {
 	return "type=volume,source=" + j.volumeName() + ",target=/app/data,volume-nocopy"
 }
 func storageMatches(j Job, mounts []json.RawMessage, env []string) bool {
+	if j.Attach != "" {
+		if len(mounts) == 0 || !j.validAttachment() {
+			return false
+		}
+		idx := slices.IndexFunc(mounts, func(m json.RawMessage) bool { return mountMatches(m, j.attachmentVolume(), "/app/"+j.Attach) })
+		if idx < 0 {
+			return false
+		}
+		mounts = append(slices.Clone(mounts[:idx]), mounts[idx+1:]...)
+	}
 	if j.SQLite == "" {
 		return len(mounts)+len(env) == 0 && j.Volume == ""
 	}
@@ -271,6 +281,7 @@ func (p *Publisher) resume(j Job) error {
 		return err
 	}
 	prior.App, prior.Service = j.App, j.Service
+	prior.Attach, prior.ImportID = j.Attach, j.ImportID
 	if prior.SQLite != "" {
 		prior.Volume = j.Volume
 	}
