@@ -45,10 +45,22 @@ type Service struct {
 	db     DB
 	key    [32]byte
 	sender Sender
+	pilot  string
 }
 
 func New(db DB, key [32]byte, sender Sender) *Service {
 	return &Service{db: db, key: key, sender: sender}
+}
+
+// NewPilot restricts new challenges before consuming the shared mail budget.
+func NewPilot(db DB, key [32]byte, sender Sender, allowed string) (*Service, error) {
+	email, err := address(allowed)
+	if err != nil {
+		return nil, err
+	}
+	s := New(db, key, sender)
+	s.pilot = email
+	return s, nil
 }
 
 type Challenge struct {
@@ -146,6 +158,9 @@ func (s *Service) Start(ctx context.Context, in Start, source string) (Challenge
 	if err != nil || !ok {
 		return Challenge{}, ErrInvalid
 	}
+	if s.pilot != "" && email != s.pilot {
+		return Challenge{}, ErrDenied
+	}
 	return s.issue(ctx, email, hash, "", source)
 }
 
@@ -189,6 +204,9 @@ func (s *Service) issue(ctx context.Context, email string, hash []byte, id, sour
 				return ErrLimited
 			}
 			generation++
+		}
+		if s.pilot != "" && email != s.pilot {
+			return ErrDenied
 		}
 		if err := s.budget(ctx, tx, "login_mail", email, source); err != nil {
 			return err
@@ -253,6 +271,9 @@ func (s *Service) Login(ctx context.Context, in Verify, source string) (Login, e
 			return err
 		}
 		if !hmac.Equal(hash, digest(proof)) {
+			return ErrDenied
+		}
+		if s.pilot != "" && email != s.pilot {
 			return ErrDenied
 		}
 		if err = s.budget(ctx, tx, "login_attempt", email, source); err != nil {

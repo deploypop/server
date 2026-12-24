@@ -48,6 +48,12 @@ func Socket(path string) Lookup {
 	}
 }
 
+// AppID accepts a single application label under the configured suffix.
+func AppID(host, suffix string) (string, bool) {
+	id, domain, _ := strings.Cut(host, ".")
+	return id, domain == suffix && appID.MatchString(id)
+}
+
 func Handler(suffix string, lookup Lookup) http.Handler {
 	transport := &http.Transport{DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext, ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 20 * time.Second}
 	return proxyHandler(suffix, lookup, transport)
@@ -55,8 +61,8 @@ func Handler(suffix string, lookup Lookup) http.Handler {
 
 func proxyHandler(suffix string, lookup Lookup, transport http.RoundTripper) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id, domain, _ := strings.Cut(strings.ToLower(r.Host), ".")
-		if domain != suffix || !appID.MatchString(id) || r.Method == "CONNECT" || r.URL.IsAbs() {
+		id, ok := AppID(strings.ToLower(r.Host), suffix)
+		if !ok || r.Method == "CONNECT" || r.URL.IsAbs() {
 			http.NotFound(w, r)
 			return
 		}

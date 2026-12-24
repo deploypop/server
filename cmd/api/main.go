@@ -14,6 +14,7 @@ import (
 
 	"github.com/deploypop/server/internal/build"
 	"github.com/deploypop/server/internal/config"
+	"github.com/deploypop/server/internal/gateway"
 	"github.com/deploypop/server/internal/httpapi"
 	"github.com/deploypop/server/internal/postgres"
 	"github.com/deploypop/server/internal/publish"
@@ -43,6 +44,10 @@ func run() error {
 		return err
 	}
 	defer db.Close()
+	apiHost := os.Getenv("DEPLOYPOP_PUBLIC_API_HOST")
+	if apiHost != "" && (!build.Local(addr) || os.Getenv("DEPLOYPOP_AGENT_ADDR") == "" || os.Getenv("DEPLOYPOP_ROUTE_SOCKET") == "" || os.Getenv("DEPLOYPOP_DEV_MAIL_DIR") != "") {
+		return errors.New("public edge requires loopback API, private worker, route socket and persistent authentication")
+	}
 	service, err := authentication(db, addr)
 	if err != nil {
 		return err
@@ -89,7 +94,14 @@ func run() error {
 			return err
 		}
 		uploads.WorkerEnabled = true
-		internal := &http.Server{Handler: uploads.Worker(cfg), ReadTimeout: 10 * time.Second, WriteTimeout: 100 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+		var handler http.Handler = uploads.Worker(cfg)
+		if apiHost != "" {
+			handler, err = edgePolicy(handler, apiHost, os.Getenv("DEPLOYPOP_SITE_SUFFIX"), gateway.Socket(os.Getenv("DEPLOYPOP_ROUTE_SOCKET")))
+			if err != nil {
+				return err
+			}
+		}
+		internal := &http.Server{Handler: handler, ReadTimeout: 10 * time.Second, WriteTimeout: 100 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 		defer internal.Close()
 		go func() { done <- internal.Serve(listener) }()
 	}
