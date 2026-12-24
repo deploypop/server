@@ -55,6 +55,9 @@ func (p *Publisher) probe(ctx context.Context, site string, j Job, key string) b
 		return false
 	}
 	defer res.Body.Close()
+	if j.AssetVersions != "" && res.Header.Get("X-Deploypop-Assets") != "1" {
+		return false
+	}
 	if res.StatusCode < 200 || res.StatusCode >= 400 || res.Header.Get(gateway.Version) != j.Release || res.Header.Get(gateway.Image) != j.Digest {
 		return false
 	}
@@ -65,6 +68,16 @@ func (p *Publisher) probe(ctx context.Context, site string, j Job, key string) b
 func (p *Publisher) Process(ctx context.Context, j Job) (code string, failure error) {
 	ctx, cancel := context.WithTimeout(ctx, 115*time.Second)
 	defer cancel()
+	if p.Swarm.AssetApp == "*" || p.Swarm.AssetApp == j.App {
+		if err := p.Queue.PlanAssets(ctx, &j); err != nil {
+			return "PUBLISH_FAILED", err
+		}
+		if j.AssetVersions != "" {
+			if err := p.Swarm.prepareAssets(ctx, j); err != nil {
+				return "STORAGE_FAILED", err
+			}
+		}
+	}
 	var packet *snapshot
 	if j.Migration != "" && !j.Imported {
 		var err error

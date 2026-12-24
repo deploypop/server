@@ -11,6 +11,8 @@
 - 支持常规 npm 项目，优先使用 package-lock.json 的 packages 表，缺锁时根据依赖字段在临时目录解析。生成的锁不会写回项目，无锁的两次构建可能解析出不同版本。公开 npm 归档要求 SHA-512 完整性。工作区、本地路径、私有源、Git 依赖、非标准锁和联网安装钩子尚未支持。输出只接受普通文件。沙箱将 node_modules 内 .bin 中指向包内普通可执行文件的常见相对链接转换为启动脚本。归档中残留的符号链接仍会被拒绝。
 - 构建失败会显示阶段错误码，不回传原始脚本输出。确认替换会取消旧版尚未领取的构建或部署任务。失败不会自动恢复取消的任务，也不会修改已验证版本。
 
+受控应用可开启[静态资源识别、版本清单与回滚](assets.md)。
+
 ## 运行方配置
 
 默认 `make dev` 只启动临时 API、收件目录、源码目录和数据库。要启用构建，在服务端运行 `make build` 和 `make migrate`，启动 API 与独立的 `bin/build-agent`。使用专用 Linux amd64 构建机，预装 Docker CLI、Docker Engine 和名为 runsc 的 gVisor 运行时。预拉 [image.go](../internal/agent/image.go) 固定摘要的 Node 22 Alpine 镜像，运行时禁止自动拉取。API 不使用 Docker Socket。

@@ -44,7 +44,7 @@ func TestSanitize(t *testing.T) {
 		if err := w.Close(); err != nil {
 			t.Fatal(err)
 		}
-		err := sanitize(&in, &out, "static")
+		err := sanitize(&in, &out, "static", true)
 		if (err == nil) != test.ok {
 			t.Errorf("%q: %v", test.name, err)
 		}

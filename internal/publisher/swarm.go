@@ -18,6 +18,7 @@ var digest = regexp.MustCompile("^sha256:[a-f0-9]{64}$")
 var uuid = regexp.MustCompile("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
 
 type Swarm struct {
+	AssetApp                                        string
 	ImportDir                                       string
 	Registry, Cluster, Node, Gateway, WorkerContext string
 }
@@ -145,6 +146,12 @@ func (s Swarm) Start(ctx context.Context, j Job) (Target, error) {
 			"--limit-cpu", "1", "--limit-memory", "384M", "--limit-pids", "128",
 			"--cap-drop", "ALL", "--user", "1000:1000", "--read-only", "--log-driver", "json-file", "--log-opt", "max-size=1m", "--log-opt", "max-file=2",
 			"--restart-condition", "any", "--restart-delay", "5s", "--restart-max-attempts", "5", "--restart-window", "120s"}
+		if j.AssetVersions != "" {
+			if !j.validAssets() {
+				return t, stale
+			}
+			args = append(args, "--mount", j.assetMount(), "--env", j.assetEnv())
+		}
 		if j.SQLite != "" {
 			if !uuid.MatchString(j.Volume) || !filename.MatchString(j.SQLite) {
 				return t, stale

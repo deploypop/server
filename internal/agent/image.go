@@ -81,7 +81,11 @@ tar cf - .`
 //go:embed static.cjs
 var staticServer []byte
 
-func sanitize(input io.Reader, output io.Writer, runtime string) error {
+func sanitize(input io.Reader, output io.Writer, runtime string, versions bool) error {
+	var assets *assetIndex
+	if versions && (runtime == "static" || runtime == "vite") {
+		assets = &assetIndex{hashes: map[string]string{}, text: map[string][]byte{}, left: 32 << 20}
+	}
 	tr := tar.NewReader(io.LimitReader(input, 320<<20))
 	tw := tar.NewWriter(output)
 	remaining := int64(256 << 20)
@@ -118,7 +122,7 @@ func sanitize(input io.Reader, output io.Writer, runtime string) error {
 		if tw.WriteHeader(safe) != nil {
 			return failure
 		}
-		if _, err = io.CopyN(tw, tr, h.Size); err != nil {
+		if err = assets.copy(tw, tr, n, h.Size); err != nil {
 			return err
 		}
 	}
@@ -126,17 +130,19 @@ func sanitize(input io.Reader, output io.Writer, runtime string) error {
 		return failure
 	}
 	if runtime != "node" {
-		if tw.WriteHeader(&tar.Header{Name: "serve.cjs", Mode: 0644, Size: int64(len(staticServer))}) != nil {
-			return failure
+		if assets != nil {
+			if err := assets.finish(tw); err != nil {
+				return err
+			}
 		}
-		if _, err := tw.Write(staticServer); err != nil {
+		if err := writeFile(tw, "serve.cjs", staticServer); err != nil {
 			return err
 		}
 	}
 	return tw.Close()
 }
 
-func compile(ctx context.Context, dir, runtime string) string {
+func compile(ctx context.Context, dir, runtime string, versions bool) string {
 	name, args := sandbox()
 	defer clean("rm", "-f", name)
 	cmd := docker(ctx, append(args, "-v", dir+"/src:/input:ro", "-v", dir+"/deps:/deps:ro", base, "sh", "-c", script, "build", runtime)...)
@@ -152,7 +158,7 @@ func compile(ctx context.Context, dir, runtime string) string {
 	if cmd.Start() != nil {
 		return "BUILD_FAILED"
 	}
-	err = sanitize(bufio.NewReaderSize(output, 65536), f, runtime)
+	err = sanitize(bufio.NewReaderSize(output, 65536), f, runtime, versions)
 	output.Close()
 	if cmd.Wait() != nil {
 		return "BUILD_FAILED"
@@ -164,7 +170,7 @@ func compile(ctx context.Context, dir, runtime string) string {
 }
 
 func (a Agent) image(ctx context.Context, t build.Task, dir string) string {
-	if reason := compile(ctx, dir, t.Runtime); reason != "" {
+	if reason := compile(ctx, dir, t.Runtime, a.AssetApp == t.App || a.AssetApp == "*"); reason != "" {
 		return reason
 	}
 	// Create, populate and commit a stopped container. No Dockerfile or

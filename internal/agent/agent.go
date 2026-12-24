@@ -22,8 +22,8 @@ import (
 )
 
 type Agent struct {
-	Config        build.Config
-	Address, Root string
+	Config                  build.Config
+	Address, Root, AssetApp string
 }
 
 var uuid = regexp.MustCompile("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")

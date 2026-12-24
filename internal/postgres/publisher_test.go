@@ -80,6 +80,10 @@ func testPublisher(t *testing.T, db *Store, s *publish.Service, app, token strin
 	if retry.Operation != original.Operation || retry.Lease == original.Lease || q.Accepted(ctx, original, target(original)) == nil {
 		t.Fatal("stale lease")
 	}
+	must(q.PlanAssets(ctx, &retry))
+	if retry.AssetVersions != retry.Release {
+		t.Fatal("unexpected initial asset history", retry.AssetVersions)
+	}
 	verify(retry)
 	watch := func() publisher.Watch {
 		t.Helper()
@@ -130,7 +134,15 @@ func testPublisher(t *testing.T, db *Store, s *publish.Service, app, token strin
 	must(q.Record(ctx, watch(), publisher.Sample{Healthy: true, Lines: []string{"old"}}))
 	sample = watch()
 	second := submit("-4")
-	verify(claim())
+	newer := claim()
+	must(q.PlanAssets(ctx, &newer))
+	if newer.AssetVersions != second.ID+","+first.ID {
+		t.Fatal("missing verified assets")
+	}
+	verify(newer)
+	if watch().AssetVersions != newer.AssetVersions {
+		t.Fatal("lost asset binding")
+	}
 	if q.Record(ctx, sample, publisher.Sample{Reason: "FAILED"}) == nil || runtime(true).Lines != nil {
 		t.Fatal("previous version affected new one")
 	}
@@ -174,7 +186,12 @@ func testPublisher(t *testing.T, db *Store, s *publish.Service, app, token strin
 	if restored.ID == first.ID || restored.Ordinal != bad.Ordinal+1 || restored.Restored != first.Ordinal || restored.SHA != "" {
 		t.Fatal("restore did not create a new image-only release")
 	}
-	verify(claim())
+	rollback := claim()
+	must(q.PlanAssets(ctx, &rollback))
+	if rollback.AssetVersions != restored.ID+","+second.ID+","+first.ID {
+		t.Fatal("incorrect history after failed release", rollback.AssetVersions)
+	}
+	verify(rollback)
 	again, err := s.Restore(ctx, token, app, k, in)
 	must(err)
 	if again.ID != restored.ID || again.Status != "verified" || again.URL != "https://site.invalid" {

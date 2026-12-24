@@ -13,6 +13,7 @@ import (
 )
 
 type Job struct {
+	AssetVersions                                              string
 	Migration, ImportID, Attach                                string
 	Imported                                                   bool
 	Engine, Database, Instance, Secret, DBHost                 string
@@ -170,9 +171,9 @@ func (q Queue) Verified(ctx context.Context, j Job, t Target, site, hostname str
 		}
 		// Evidence first. Foreign keys forbid moving a verified pointer ahead of it.
 		tag, err := tx.Exec(ctx, `UPDATE deployments SET state='verified',verified_at=clock_timestamp(),trial_until=NULL,probe_key=NULL,
- evidence=jsonb_build_object('task',$3::text,'url',$4::text,'release',release_id,'digest',desired_digest,'checks',3)
+ evidence=jsonb_build_object('task',$3::text,'url',$4::text,'release',release_id,'digest',desired_digest,'checks',3,'asset_versions',$8::text)
  WHERE operation_id=$1 AND probe_key=$2 AND state='verifying' AND trial_until>clock_timestamp()
- AND backend_ip=$5::inet AND swarm_service_id=$6 AND spec_version=$7`, j.Operation, j.Probe, t.Task, site, t.IP, t.ID, t.Version)
+ AND backend_ip=$5::inet AND swarm_service_id=$6 AND spec_version=$7`, j.Operation, j.Probe, t.Task, site, t.IP, t.ID, t.Version, j.AssetVersions)
 		if err != nil {
 			return err
 		}

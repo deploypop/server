@@ -58,6 +58,9 @@ func (j Job) mount() string {
 	return "type=volume,source=" + j.volumeName() + ",target=/app/data,volume-nocopy"
 }
 func storageMatches(j Job, mounts []json.RawMessage, env []string) bool {
+	if j.AssetVersions != "" {
+		return j.assetSpec(mounts, env)
+	}
 	if j.Attach != "" {
 		if len(mounts) == 0 || !j.validAttachment() {
 			return false

@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1290" viewBox="0 0 1100 1290" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1415" viewBox="0 0 1100 1415" role="img" aria-labelledby="title desc">
 <title id="title">DeployPop · 应用归属与发布记录</title>
 <desc id="desc">同一工作区里的两个工具各有独立的服务。询价工具的第二版构建失败，第一版仍为已验证版本。运行状态和日志取自已验收版本，重启不会新增发布。询价工具按服务保留 SQLite 和附件。工时工具绑定独立业务库。</desc>
-<rect width="1100" height="1290" fill="white"/>
+<rect width="1100" height="1415" fill="white"/>
 <style>
 text {font:21px 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif; fill:#111}
 .heading {font-size:27px;font-weight:700}
@@ -56,4 +56,8 @@ rect.box,path {stroke:#111;stroke-width:2;fill:none}
 <text x="40" y="1210" class="heading">内测邀请</text>
 <text x="190" y="1208" class="sub">管理员授权邮箱 → 创作者运行 deploy → 收取验证码 → 登录个人工作区 → 确认发布</text>
 <text x="190" y="1251" class="sub">有效会话免重复收信。撤销资格会吊销设备会话，原有服务与访问地址保留。</text>
+<path d="M38 1284H1064"/>
+<text x="40" y="1332" class="heading">静态资源</text>
+<text x="190" y="1330" class="sub">静态目录或 Vite 产物 → 按内容生成地址 → 按发布记录清单 → 服务独享版本卷</text>
+<text x="190" y="1371" class="sub">回滚复用目标镜像。旧地址仅按本服务已验收清单读取，同名新图不覆盖旧图。</text>
 </svg>

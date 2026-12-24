@@ -25,7 +25,7 @@ const noTrial = ` NOT EXISTS (SELECT 1 FROM deployments p WHERE p.service_id=s.i
 func (q Queue) Watches(ctx context.Context, cluster string) ([]Watch, error) {
 	var out []Watch
 	err := pgx.BeginFunc(ctx, q.DB, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT coalesce(i.id::text,''),coalesce(i.attachment_dir,''),coalesce(r.database_engine,''),coalesce(db.id::text,''),coalesce(db.instance_id,''),coalesce(db.secret_id,''),coalesce(host(db.backend_ip),''),coalesce(r.sqlite_file,''),coalesce(b.id::text,''),s.id::text,s.app_id::text,s.generation,s.network_ref,s.observed_at,d.operation_id::text,d.release_id::text,d.desired_digest,
+		rows, err := tx.Query(ctx, `SELECT coalesce(d.evidence->>'asset_versions',''),coalesce(i.id::text,''),coalesce(i.attachment_dir,''),coalesce(r.database_engine,''),coalesce(db.id::text,''),coalesce(db.instance_id,''),coalesce(db.secret_id,''),coalesce(host(db.backend_ip),''),coalesce(r.sqlite_file,''),coalesce(b.id::text,''),s.id::text,s.app_id::text,s.generation,s.network_ref,s.observed_at,d.operation_id::text,d.release_id::text,d.desired_digest,
    d.swarm_service_id,d.spec_version,host(d.backend_ip),coalesce(x.task_ref,d.evidence->>'task',''),coalesce(x.gateway_started,''),CASE WHEN x.recovered_at IS NULL THEN coalesce(x.reason,'') ELSE '' END
    FROM services s JOIN deployments d ON d.release_id=s.verified_release_id AND d.service_id=s.id
    JOIN releases r ON r.id=d.release_id
@@ -43,7 +43,7 @@ func (q Queue) Watches(ctx context.Context, cluster string) ([]Watch, error) {
 		defer rows.Close()
 		for rows.Next() {
 			var w Watch
-			err = rows.Scan(&w.ImportID, &w.Attach, &w.Engine, &w.Database, &w.Instance, &w.Secret, &w.DBHost, &w.SQLite, &w.Volume, &w.Service, &w.App, &w.Generation, &w.Network, &w.Observed, &w.Operation, &w.Release, &w.Digest, &w.Target.ID, &w.Target.Version, &w.Target.IP, &w.LastTask, &w.GatewayStart, &w.OpenIncident)
+			err = rows.Scan(&w.AssetVersions, &w.ImportID, &w.Attach, &w.Engine, &w.Database, &w.Instance, &w.Secret, &w.DBHost, &w.SQLite, &w.Volume, &w.Service, &w.App, &w.Generation, &w.Network, &w.Observed, &w.Operation, &w.Release, &w.Digest, &w.Target.ID, &w.Target.Version, &w.Target.IP, &w.LastTask, &w.GatewayStart, &w.OpenIncident)
 			if err != nil {
 				return err
 			}
