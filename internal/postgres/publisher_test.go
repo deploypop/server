@@ -85,6 +85,11 @@ func testPublisher(t *testing.T, db *Store, s *publish.Service, app, token strin
 		t.Fatal("unexpected initial asset history", retry.AssetVersions)
 	}
 	verify(retry)
+	targetWarm, err := q.WarmTarget(ctx, app)
+	must(err)
+	if targetWarm.Release != first.ID || targetWarm.Ordinal != first.Ordinal || targetWarm.App != app {
+		t.Fatal("wrong prewarm target")
+	}
 	watch := func() publisher.Watch {
 		t.Helper()
 		rows, err := q.Watches(ctx, "cluster")
@@ -156,6 +161,9 @@ func testPublisher(t *testing.T, db *Store, s *publish.Service, app, token strin
 	route(j.Probe, bad.ID)
 	must(q.Trial(ctx, j))
 	route("", bad.ID)
+	if _, e := q.WarmTarget(ctx, app); e == nil {
+		t.Fatal("prewarming during trial")
+	}
 	if q.Record(ctx, sample, publisher.Sample{Healthy: true}) == nil {
 		t.Fatal("recorded trial as stable")
 	}
@@ -192,6 +200,11 @@ func testPublisher(t *testing.T, db *Store, s *publish.Service, app, token strin
 		t.Fatal("incorrect history after failed release", rollback.AssetVersions)
 	}
 	verify(rollback)
+	targetWarm, err = q.WarmTarget(ctx, app)
+	must(err)
+	if targetWarm.Release != restored.ID || targetWarm.Digest != retry.Digest {
+		t.Fatal("wrong prewarm rollback")
+	}
 	again, err := s.Restore(ctx, token, app, k, in)
 	must(err)
 	if again.ID != restored.ID || again.Status != "verified" || again.URL != "https://site.invalid" {

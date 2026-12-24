@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1415" viewBox="0 0 1100 1415" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1537" viewBox="0 0 1100 1537" role="img" aria-labelledby="title desc">
 <title id="title">DeployPop · 应用归属与发布记录</title>
 <desc id="desc">同一工作区里的两个工具各有独立的服务。询价工具的第二版构建失败，第一版仍为已验证版本。运行状态和日志取自已验收版本，重启不会新增发布。询价工具按服务保留 SQLite 和附件。工时工具绑定独立业务库。</desc>
-<rect width="1100" height="1415" fill="white"/>
+<rect width="1100" height="1537" fill="white"/>
 <style>
 text {font:21px 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif; fill:#111}
 .heading {font-size:27px;font-weight:700}
@@ -60,4 +60,8 @@ rect.box,path {stroke:#111;stroke-width:2;fill:none}
 <text x="40" y="1332" class="heading">静态资源</text>
 <text x="190" y="1330" class="sub">静态目录或 Vite 产物 → 按内容生成地址 → 按发布记录清单 → 服务独享版本卷</text>
 <text x="190" y="1371" class="sub">回滚复用目标镜像。旧地址仅按本服务已验收清单读取，同名新图不覆盖旧图。</text>
+<path d="M38 1406H1064"/>
+<text x="40" y="1454" class="heading">增量预热</text>
+<text x="190" y="1452" class="sub">独立进程 → 检查已验收版本 → 对比公开资源 → 向专用 CDN 域名提交变更 → 复查任务</text>
+<text x="190" y="1493" class="sub">试点按应用隔离。预热失败不改变发布状态，任务完成后还需实测节点命中。</text>
 </svg>
