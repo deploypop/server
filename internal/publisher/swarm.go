@@ -107,8 +107,8 @@ func (s Swarm) validate(j Job, t Target, v service) bool {
 	return dockerID.MatchString(v.ID) && v.Spec.Name == "dp-web-"+j.Operation && v.Spec.Labels[owner] == j.Service && v.Spec.Labels[operation] == j.Operation &&
 		(t.ID == "" || t.ID == v.ID && t.Version == v.Version.Index) && v.Spec.Mode.Replicated.Replicas == 1 &&
 		c.Image == s.Registry+"/apps/"+j.App+"@"+j.Digest && c.ReadOnly && c.User == "1000:1000" && !c.Privileged &&
-		len(c.Command)+len(c.Args)+len(c.Groups)+len(c.Hosts) == 0 &&
-		storageMatches(j, c.Mounts, c.Env) && len(c.Configs)+len(c.Secrets)+len(c.CapabilityAdd)+len(v.Endpoint.Ports) == 0 && slices.Contains(c.CapabilityDrop, "ALL") &&
+		launchMatches(j, c.Command, c.Args, c.Secrets) && len(c.Groups)+len(c.Hosts) == 0 &&
+		storageMatches(j, c.Mounts, c.Env) && len(c.Configs)+len(c.CapabilityAdd)+len(v.Endpoint.Ports) == 0 && slices.Contains(c.CapabilityDrop, "ALL") &&
 		len(spec.Networks) == 1 && spec.Networks[0].Target == t.Network &&
 		slices.Equal(spec.Placement.Constraints, []string{"node.id==" + s.Node}) &&
 		limits.NanoCPUs == 1e9 && limits.MemoryBytes == 384<<20 && limits.Pids == 128
@@ -150,17 +150,53 @@ func (s Swarm) Start(ctx context.Context, j Job) (Target, error) {
 			}
 			args = append(args, "--mount", j.mount(), "--env", "DATA_DIR=/app/data")
 		}
-		_, createErr := docker(ctx, append(args, s.Registry+"/apps/"+j.App+"@"+j.Digest)...)
+		image := s.Registry + "/apps/" + j.App + "@" + j.Digest
+		if j.Engine != "" {
+			if !j.dbValid() || !privateIPv4(j.DBHost) || !dockerID.MatchString(j.Instance) || !dockerID.MatchString(j.Secret) {
+				return t, stale
+			}
+			args = append(args, "--secret", "source="+j.dbName()+"-app,target=db_pass,uid=1000,gid=1000,mode=0400", "--entrypoint", "/bin/sh", image)
+			args = append(args, j.dbLaunch()...)
+		} else {
+			args = append(args, image)
+		}
+		_, createErr := docker(ctx, args...)
 		if err = inspect(ctx, "service", name, &v); err != nil {
 			return t, fmt.Errorf("create service: %v", createErr)
 		}
 	}
-	if !s.validate(j, t, v) {
-		return t, errors.New("spec mismatch")
+	// A newly scheduled service can acquire its VIP after create returns.
+	// Pin its version only once the network assignment has settled. Never
+	// relax the previously recorded version in Observe or on adoption.
+	for attempt := 0; attempt < 30; attempt++ {
+		if !s.validate(j, t, v) {
+			return t, errors.New("spec mismatch")
+		}
+		for _, vip := range v.Endpoint.VirtualIPs {
+			if vip.NetworkID != t.Network {
+				continue
+			}
+			addr, err := netip.ParsePrefix(vip.Addr)
+			if err != nil || !privateIPv4(addr.Addr().String()) {
+				return t, stale
+			}
+			t.IP = addr.Addr().String()
+			t.ID = v.ID
+			t.Version = v.Version.Index
+			return t, nil
+		}
+		select {
+		case <-ctx.Done():
+			return t, ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+		id := v.ID
+		v = service{}
+		if inspect(ctx, "service", id, &v) != nil || v.ID != id {
+			return t, stale
+		}
 	}
-	t.ID = v.ID
-	t.Version = v.Version.Index
-	return t, nil
+	return t, errors.New("service has no internal address")
 }
 
 func (s Swarm) Observe(ctx context.Context, j Job, t Target) (Target, error) {

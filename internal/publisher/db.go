@@ -13,6 +13,7 @@ import (
 )
 
 type Job struct {
+	Engine, Database, Instance, Secret, DBHost                 string
 	SQLite, Volume                                             string
 	ID, Operation, Release, Service, App, Digest, Lease, Probe string
 	Cluster, Network, Previous                                 string
@@ -42,10 +43,10 @@ func (q Queue) Claim(ctx context.Context) (Job, error) {
 		var allowed bool
 		var attempt int
 		err := tx.QueryRow(ctx, `SELECT j.id::text,j.operation_id::text,r.id::text,s.id::text,a.id::text,r.image_digest,s.generation,
- coalesce(s.cluster_id,''),coalesce(s.network_ref,''),coalesce(s.swarm_service_id,''),coalesce(r.sqlite_file,''),j.attempt,(`+authorized+`)`+binding+`
+ coalesce(s.cluster_id,''),coalesce(s.network_ref,''),coalesce(s.swarm_service_id,''),coalesce(r.sqlite_file,''),coalesce(r.database_engine,''),j.attempt,(`+authorized+`)`+binding+`
  WHERE j.kind='deploy' AND ((j.state='queued' AND r.status='built' AND j.not_before<=now()) OR
  (j.state='leased' AND r.status IN ('deploying','verifying') AND j.lease_until<=clock_timestamp()))
- ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j,r,s SKIP LOCKED`).Scan(&job.ID, &job.Operation, &job.Release, &job.Service, &job.App, &job.Digest, &job.Generation, &job.Cluster, &job.Network, &job.Previous, &job.SQLite, &attempt, &allowed)
+ ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j,r,s SKIP LOCKED`).Scan(&job.ID, &job.Operation, &job.Release, &job.Service, &job.App, &job.Digest, &job.Generation, &job.Cluster, &job.Network, &job.Previous, &job.SQLite, &job.Engine, &attempt, &allowed)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -76,8 +77,8 @@ func (q Queue) guard(ctx context.Context, j Job, f func(pgx.Tx) error) error {
 		err := tx.QueryRow(ctx, `SELECT (`+authorized+`)`+binding+`
  WHERE j.id=$1 AND j.lease_owner=$2 AND j.state='leased' AND j.lease_until>clock_timestamp()
  AND j.operation_id=$3 AND j.kind='deploy' AND r.id=$4 AND r.image_digest=$5 AND s.generation=$6
- AND s.id=$7 AND a.id=$8 AND coalesce(r.sqlite_file,'')=$9 AND r.status IN ('deploying','verifying') FOR UPDATE OF j,r,s FOR SHARE OF a,w,m,u,c`,
-			j.ID, j.Lease, j.Operation, j.Release, j.Digest, j.Generation, j.Service, j.App, j.SQLite).Scan(&ok)
+ AND s.id=$7 AND a.id=$8 AND coalesce(r.sqlite_file,'')=$9 AND coalesce(r.database_engine,'')=$10 AND r.status IN ('deploying','verifying') FOR UPDATE OF j,r,s FOR SHARE OF a,w,m,u,c`,
+			j.ID, j.Lease, j.Operation, j.Release, j.Digest, j.Generation, j.Service, j.App, j.SQLite, j.Engine).Scan(&ok)
 		if err != nil {
 			return err
 		}
@@ -139,6 +140,17 @@ func (q Queue) Verified(ctx context.Context, j Job, t Target, site, hostname str
 		if j.SQLite != "" {
 			var ok bool
 			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM service_storage WHERE service_id=$1 AND id=$2 AND sqlite_file=$3 AND cluster_id=$4 AND initialized_at IS NOT NULL)", j.Service, j.Volume, j.SQLite, t.Cluster).Scan(&ok); err != nil {
+				return err
+			}
+			if !ok {
+				return stale
+			}
+		}
+		if j.Engine != "" {
+			var ok bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM service_databases b JOIN releases r ON r.database_id=b.id
+ WHERE r.id=$1 AND b.service_id=$2 AND b.id=$3 AND b.engine=$4 AND b.cluster_id=$5 AND b.network_id=$6
+ AND b.instance_id=$7 AND b.secret_id=$8 AND b.backend_ip=$9 AND b.initialized_at IS NOT NULL)`, j.Release, j.Service, j.Database, j.Engine, t.Cluster, t.Network, j.Instance, j.Secret, j.DBHost).Scan(&ok); err != nil {
 				return err
 			}
 			if !ok {

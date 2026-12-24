@@ -29,7 +29,17 @@
 
 - 新版 CLI 在上传确认中列出计划，API 仅接受 Node 运行时和受限文件名。逻辑服务预留卷后不可省略或更换文件名。首次创建本地命名卷，验证归属、类型和节点。禁用镜像内容复制。隔离辅助进程只对挂载根调整属主，再以 UID 1000 创建空 SQLite 文件并执行 quick_check。应用自行建表。只为该服务挂载 `/app/data` 并设置 `DATA_DIR=/app/data`。不会上传本地业务库或执行独立的迁移命令。
 - 更新时先将原服务缩到零，等待任务退出并检查卷占用。新服务在同一节点挂载原卷，继续原地址验收。更新、失败恢复及重建期间可能中断。候选失败时在租约内尝试停掉候选、核对原规格与数据库，再恢复原服务。若校验失败、会话或租约失效、节点失联或发布器崩溃，可能需要管理员介入。用 status 同时核对最近尝试、已验收版本和实际运行状态。
-- `STORAGE_FAILED` 时核对节点、原卷、标签、文件完整性及辅助镜像，保留原卷。不要清理离线卷或强制启动第二个写入者。该路径未提供备份、自动还原、跨机迁移、磁盘配额或高可用保障。发布前另行备份并确认新旧代码兼容，启动脚本和失败候选均可能修改现有数据。MySQL、PostgreSQL、卷外附件和本机数据导入尚未接通。
+- `STORAGE_FAILED` 时核对节点、原卷、标签、文件完整性及辅助镜像，保留原卷。不要清理离线卷或强制启动第二个写入者。该路径未提供备份、自动还原、跨机迁移、磁盘配额或高可用保障。发布前另行备份并确认新旧代码兼容，启动脚本和失败候选均可能修改现有数据。卷外附件和本机数据导入尚未接通。
+
+## Node.js 与 MySQL、PostgreSQL（单机私有实测）
+
+同步升级 API、Publisher、Build Agent 和 CLI，先停旧发布器并应用 008 迁移。管理员在运行节点预拉 [database.go](../internal/publisher/database.go) 固定摘要的 MySQL 8.4 和 PostgreSQL 16 镜像。平台 PostgreSQL 和应用实例隔离。沿用上面的运行节点和 Docker context 设置，工作节点必须与绑定一致。
+
+- `deploypop deploy` 仅附加 `database_engine` 枚举，不接受用户指定地址、镜像、密码、网络或 SQL。构建成功后，每个逻辑服务分配一个本地命名卷、一个单副本实例和两份 Swarm secret。实例仅加入应用的内部网络，无发布端口，限制 1 CPU、1 GiB、256 PID。不要对离线卷或 secret 做自动清理。
+- 数据库容器使用单独的管理口令。应用只挂入本服务的业务口令，启动时读取并设置环境变量，然后执行 npm start。MySQL 业务用户仅有专用库权限，PostgreSQL 使用普通登录角色和 public schema 建表权限。发布器先验证实例和卷归属，再用业务账号通过 TCP 执行查询，复核网络和内部虚拟地址。管理员口令不交付给 Web 容器。
+- 两种引擎都提供 DATABASE_URL、DB_URL、DB_CONNECTION_STRING、DB_HOST、DB_PORT、DB_USER、DB_USERNAME、DB_PASSWORD、DB_PASS、DB_NAME、DB_DATABASE 和 DB_DATABASE_NAME。MySQL 另提供 MYSQL_URL、MYSQL_HOST、MYSQL_PORT、MYSQL_USER、MYSQL_PASSWORD、MYSQL_DATABASE、MYSQL_DB。PostgreSQL 另提供 POSTGRES_URL、POSTGRESQL_URL、POSTGRES_HOST、POSTGRES_PORT、POSTGRES_USER、POSTGRES_PASSWORD、POSTGRES_DB 和 PGHOST、PGPORT、PGUSER、PGPASSWORD、PGDATABASE。所有别名均指向同一个库。应用能读取这些值，请勿将环境打印、写入响应或提交到代码中。
+- 首次数据库为空，应用自行建表。现有实例的绑定、节点、网络、原卷、口令引用或连接校验异常时以 DATABASE_FAILED 停止发布，请恢复原实例再重试。未执行导入、独立迁移或自动备份。候选和旧版可能同时读写，部署失败或代码回滚均无法撤销写入。首次上线、更新、回滚后请核验数据和表结构。平台持续观测 Web 目标，未持续执行数据库读写检查。
+- 只验证了同一节点的容器重建。应用附件卷、跨机恢复、外部数据库、自定义连接参数、强制 TLS、口令轮换、磁盘配额和实例回收待接入。内部连接没有配置独立的证书校验，请仅在受控私有测试环境使用。
 
 ## 查版本和回滚
 

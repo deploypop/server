@@ -214,5 +214,78 @@ func workerTests(t *testing.T, db *Store, s *publish.Service, token string, in p
 				t.Fatal("binding not visible after failure")
 			}
 		}
+		in.SQLite = ""
+		for i, engine := range []string{"mysql", "postgresql"} {
+			a, err = s.Create(ctx, token, fmt.Sprintf("managed-database-%03d", i), publish.Create{Name: "duplicate"})
+			must(err)
+			in.Engine = engine
+			for _, bad := range []publish.Register{{Runtime: "node", Engine: "custom"}, {Runtime: "static", Engine: engine}, {Runtime: "node", Engine: engine, SQLite: "mixed.db"}} {
+				bad.Bytes = in.Bytes
+				bad.SHA = in.SHA
+				if _, err = s.Register(ctx, token, a.ID, key, bad); !errors.Is(err, auth.ErrInvalid) {
+					t.Fatal("invalid engine accepted", err)
+				}
+			}
+			rel := submit(key)
+			if rel.Engine != engine {
+				t.Fatal("engine receipt")
+			}
+			tag.Store(rel.ID + "-1")
+			call("finish", build.Result{Lease: claim().Lease}, 204)
+			job, err := q.Claim(ctx)
+			must(err)
+			if job.Engine != engine || job.App != a.ID {
+				t.Fatal("engine claim")
+			}
+			job.Network = "network"
+			must(q.ReserveDB(ctx, &job, "cluster", "worker"))
+			if job.Database == "" || job.Database == prior {
+				t.Fatal("shared database")
+			}
+			prior = job.Database
+			job.Instance = strings.Repeat(string(rune('a'+i)), 25)
+			job.Secret = strings.Repeat("s", 25)
+			job.DBHost = "10.0.0.4"
+			must(q.ReadyDB(ctx, job))
+			again := job
+			again.Instance, again.Secret, again.Database = "", "", ""
+			must(q.ReserveDB(ctx, &again, "cluster", "worker"))
+			if again.Instance != job.Instance || again.Secret != job.Secret || again.Database != prior {
+				t.Fatal("lost instance")
+			}
+			again.Instance = strings.Repeat("z", 25)
+			if q.ReadyDB(ctx, again) == nil {
+				t.Fatal("accepted replaced instance")
+			}
+			if q.ReserveDB(ctx, &again, "cluster", "new-node") == nil {
+				t.Fatal("accepted moved instance")
+			}
+			again.Network = "new-network"
+			if q.ReserveDB(ctx, &again, "cluster", "worker") == nil {
+				t.Fatal("accepted new network")
+			}
+			if _, err = db.pool.Exec(ctx, "DELETE FROM service_databases WHERE id=$1", prior); err == nil {
+				t.Fatal("deleted database binding")
+			}
+			must(q.Failed(job, "DATABASE_FAILED"))
+			if q.ReadyDB(ctx, job) == nil {
+				t.Fatal("accepted stale lease")
+			}
+			for _, next := range []string{"", "mysql", "postgresql"} {
+				if next == engine {
+					continue
+				}
+				other := in
+				other.Engine = next
+				if _, err = s.Register(ctx, token, a.ID, key+"new", other); !errors.Is(err, publish.ErrConflict) {
+					t.Fatal("dropped or changed database", err)
+				}
+			}
+			got, err := s.Get(ctx, token, a.ID)
+			must(err)
+			if got.Engine != engine {
+				t.Fatal("lost database after failure")
+			}
+		}
 	})
 }

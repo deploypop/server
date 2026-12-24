@@ -65,6 +65,11 @@ func (p *Publisher) probe(ctx context.Context, site string, j Job, key string) b
 func (p *Publisher) Process(ctx context.Context, j Job) (code string, failure error) {
 	ctx, cancel := context.WithTimeout(ctx, 115*time.Second)
 	defer cancel()
+	if j.Engine != "" {
+		if err := p.prepareDatabase(ctx, &j); err != nil {
+			return "DATABASE_FAILED", err
+		}
+	}
 	if j.SQLite != "" {
 		defer func() {
 			if failure != nil && j.Previous != "" && j.Volume != "" {
@@ -148,7 +153,7 @@ func (p *Publisher) Run(ctx context.Context) {
 			if err != nil {
 				slog.Warn("deployment failed", "operation", j.Operation, "code", code)
 				if ctx.Err() == nil {
-					if p.Queue.Failed(j, code) == nil && j.SQLite != "" {
+					if p.Queue.Failed(j, code) == nil && (j.SQLite != "" || j.Engine != "") {
 						// Start may have created the service before validation or
 						// Accepted failed. It cannot keep writing after failure.
 						if id, e := p.Swarm.candidate(ctx, j); e == nil && id != "" && id != j.Previous {

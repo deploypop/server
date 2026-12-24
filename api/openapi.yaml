@@ -293,6 +293,10 @@ paths:
               required: [runtime, source_sha256, size_bytes]
               properties:
                 runtime: {$ref: '#/components/schemas/Runtime'}
+                database_engine:
+                  type: string
+                  enum: [mysql, postgresql]
+                  description: Node only. Request one managed engine. Mutually exclusive with sqlite_file. Keep unchanged on updates.
                 sqlite_file:
                   type: string
                   pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,62}[.](db|sqlite|sqlite3)$'
@@ -375,6 +379,7 @@ components:
         app_id: {type: string, format: uuid}
         name: {type: string}
         hostname: {type: string, description: Reserved name only. No live URL is implied.}
+        database_engine: {type: string, enum: [mysql, postgresql], readOnly: true}
         sqlite_file: {type: string, description: Reserved SQLite file basename for this app, readOnly: true}
         latest_release_id: {type: string, format: uuid}
         active_release_id: {type: string, format: uuid}
@@ -389,6 +394,7 @@ components:
         ordinal: {type: integer, minimum: 1}
         status: {type: string, enum: [waiting_upload, uploading, queued, building, built, deploying, verifying, verified, expired, failed, cancelled]}
         runtime: {$ref: '#/components/schemas/Runtime'}
+        database_engine: {type: string, enum: [mysql, postgresql], readOnly: true}
         sqlite_file: {type: string, description: Requested logical SQLite file name, readOnly: true}
         source_sha256: {$ref: '#/components/schemas/SourceDigest'}
         size_bytes: {type: integer}

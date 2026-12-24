@@ -64,6 +64,9 @@ func storageMatches(j Job, mounts []json.RawMessage, env []string) bool {
 	if len(mounts) != 1 || !uuid.MatchString(j.Volume) || !filename.MatchString(j.SQLite) || !slices.Equal(env, []string{"DATA_DIR=/app/data"}) {
 		return false
 	}
+	return mountMatches(mounts[0], j.volumeName(), "/app/data")
+}
+func mountMatches(raw json.RawMessage, name, target string) bool {
 	var m struct {
 		Type, Source, Target string
 		ReadOnly             bool
@@ -74,9 +77,9 @@ func storageMatches(j Job, mounts []json.RawMessage, env []string) bool {
 			Labels       map[string]string
 		}
 	}
-	dec := json.NewDecoder(strings.NewReader(string(mounts[0])))
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
-	return dec.Decode(&m) == nil && m.Type == "volume" && m.Source == j.volumeName() && m.Target == "/app/data" &&
+	return dec.Decode(&m) == nil && m.Type == "volume" && m.Source == name && m.Target == target &&
 		!m.ReadOnly && m.VolumeOptions.NoCopy && len(m.VolumeOptions.DriverConfig) == 0 && m.VolumeOptions.Subpath == "" && len(m.VolumeOptions.Labels) == 0
 }
 
@@ -94,28 +97,31 @@ type volumeInfo struct {
 	Labels, Options     map[string]string
 }
 
-func (v volumeInfo) matches(j Job) bool {
-	return v.Name == j.volumeName() && v.Driver == "local" && v.Scope == "local" && len(v.Options) == 0 &&
-		v.Labels[owner] == j.Service && v.Labels["io.deploypop.binding"] == j.Volume
+func (v volumeInfo) matches(name, serviceID, bindingID string) bool {
+	return v.Name == name && v.Driver == "local" && v.Scope == "local" && len(v.Options) == 0 &&
+		v.Labels[owner] == serviceID && v.Labels["io.deploypop.binding"] == bindingID
 }
 
 func (s Swarm) volume(ctx context.Context, j Job, initialized bool) error {
 	if !uuid.MatchString(j.Volume) || !filename.MatchString(j.SQLite) || !uuid.MatchString(j.Service) {
 		return stale
 	}
+	return s.ensureVolume(ctx, j.volumeName(), j.Service, j.Volume, initialized)
+}
+func (s Swarm) ensureVolume(ctx context.Context, name, serviceID, bindingID string, initialized bool) error {
 	node, err := s.worker(ctx, "info", "--format", "{{.Swarm.NodeID}}")
 	if err != nil || node != s.Node {
 		return stale
 	}
-	name := j.volumeName()
+
 	if !initialized {
-		if _, err = s.worker(ctx, "volume", "create", "--driver", "local", "--label", owner+"="+j.Service, "--label", "io.deploypop.binding="+j.Volume, name); err != nil {
+		if _, err = s.worker(ctx, "volume", "create", "--driver", "local", "--label", owner+"="+serviceID, "--label", "io.deploypop.binding="+bindingID, name); err != nil {
 			return err
 		}
 	}
 	raw, err := s.worker(ctx, "volume", "inspect", "--format", "{{json .}}", name)
 	var v volumeInfo
-	if err != nil || json.Unmarshal([]byte(raw), &v) != nil || !v.matches(j) {
+	if err != nil || json.Unmarshal([]byte(raw), &v) != nil || !v.matches(name, serviceID, bindingID) {
 		return stale
 	}
 	return nil

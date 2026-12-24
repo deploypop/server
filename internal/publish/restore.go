@@ -77,10 +77,13 @@ func (s *Service) Restore(ctx context.Context, token, appID, key string, in Roll
 		if err = replacePending(ctx, tx, service, ""); err != nil {
 			return err
 		}
-		err = tx.QueryRow(ctx, `INSERT INTO releases(workspace_id,service_id,actor_id,session_id,ordinal,request_key,request_hash,kind,restore_from,runtime,image_digest,config_version,policy_version,status,sqlite_file)
-  SELECT r.workspace_id,r.service_id,$2,$3,(SELECT max(ordinal)+1 FROM releases WHERE service_id=$1),$4,$5,'restore',r.id,r.runtime,r.image_digest,cur.config_version,cur.policy_version,'built',r.sqlite_file
+		err = tx.QueryRow(ctx, `INSERT INTO releases(workspace_id,service_id,actor_id,session_id,ordinal,request_key,request_hash,kind,restore_from,runtime,image_digest,config_version,policy_version,status,sqlite_file,database_engine)
+  SELECT r.workspace_id,r.service_id,$2,$3,(SELECT max(ordinal)+1 FROM releases WHERE service_id=$1),$4,$5,'restore',r.id,r.runtime,r.image_digest,cur.config_version,cur.policy_version,'built',r.sqlite_file,r.database_engine
   FROM releases r JOIN releases cur ON cur.id=$6 AND cur.service_id=r.service_id
-  WHERE r.service_id=$1 AND r.ordinal=$7 AND r.id<>cur.id AND r.status='verified' AND r.runtime IS NOT NULL AND r.policy_version=cur.policy_version AND r.sqlite_file IS NOT DISTINCT FROM cur.sqlite_file RETURNING id::text`,
+  WHERE r.service_id=$1 AND r.ordinal=$7 AND r.id<>cur.id AND r.status='verified' AND r.runtime IS NOT NULL AND r.policy_version=cur.policy_version AND r.sqlite_file IS NOT DISTINCT FROM cur.sqlite_file
+ AND r.database_engine IS NOT DISTINCT FROM cur.database_engine
+ AND NOT EXISTS (SELECT FROM service_databases WHERE service_id=$1 AND engine IS DISTINCT FROM r.database_engine)
+ AND NOT EXISTS (SELECT FROM service_storage WHERE service_id=$1 AND sqlite_file IS DISTINCT FROM r.sqlite_file) RETURNING id::text`,
 			service, me.UserID, me.SessionID, key, hash, current, in.Ordinal).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrConflict

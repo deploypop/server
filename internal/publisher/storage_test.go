@@ -30,21 +30,21 @@ func TestStorageSpec(t *testing.T) {
 func TestVolumeOwnerAndDriver(t *testing.T) {
 	j := Job{Service: "first", Volume: "id"}
 	v := volumeInfo{Name: j.volumeName(), Driver: "local", Scope: "local", Labels: map[string]string{owner: j.Service, "io.deploypop.binding": j.Volume}}
-	if !v.matches(j) {
+	if !v.matches(j.volumeName(), j.Service, j.Volume) {
 		t.Fatal("owned volume rejected")
 	}
 	v.Options = map[string]string{"type": "bind"}
-	if v.matches(j) {
+	if v.matches(j.volumeName(), j.Service, j.Volume) {
 		t.Fatal("local driver options accepted")
 	}
 	v.Options = nil
 	v.Labels[owner] = "second"
-	if v.matches(j) {
+	if v.matches(j.volumeName(), j.Service, j.Volume) {
 		t.Fatal("other service accepted")
 	}
 	v.Labels[owner] = j.Service
 	delete(v.Labels, "io.deploypop.binding")
-	if v.matches(j) {
+	if v.matches(j.volumeName(), j.Service, j.Volume) {
 		t.Fatal("missing binding accepted")
 	}
 }
