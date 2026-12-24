@@ -3,7 +3,7 @@
 [OpenAPI](../api/openapi.yaml) · [CLI](https://github.com/deploypop/cli)
 
 ```text
-CLI 输入邮箱 ──→ POST /v1/auth/challenges ──→ TLS 邮件服务
+CLI 输入邮箱 ──→ POST /v1/auth/challenges ──→ 邀请检查 → 邮件服务
      │                     │
      │              只存校验值和请求摘要
      ↓
@@ -22,7 +22,7 @@ CLI 输入邮箱 ──→ POST /v1/auth/challenges ──→ TLS 邮件服务
 
 开发使用 `make dev`。到终端提示的临时收件目录打开最新的 .eml 文件。目录和邮件仅供当前系统用户访问，退出后随临时数据库删除。开发模式限定回环地址，进程每次启动生成新校验密钥。不要在持久环境设置 DEPLOYPOP_DEV_MAIL_DIR。
 
-持久环境为 API 进程注入以下配置。请用受控秘密管理工具，避免把值提交到 Git 或输出到日志。
+持久环境按下文选择一条投递路径。自建 SMTP 服务为 API 进程注入以下配置。请用受控秘密管理工具，避免把值提交到 Git 或输出到日志。
 
 | 变量 | 值 |
 | --- | --- |
@@ -33,6 +33,24 @@ CLI 输入邮箱 ──→ POST /v1/auth/challenges ──→ TLS 邮件服务
 | DEPLOYPOP_MAIL_FROM | 已获准发信的纯邮箱地址 |
 
 运行角色需要 schema 使用权、读取迁移历史及读写 users、workspaces、workspace_members、login_challenges、cli_sessions、usage_buckets 的权限。迁移工具另行授予 DDL 权限。API 应位于受控的 HTTPS 入口之后。禁止记录请求正文、邮件、Authorization 和会话响应。
+
+## 受邀内测
+
+先用 `bin/migrate` 应用追加迁移 010。公网入口使用真实投递时必须配置正整数 `DEPLOYPOP_MAIL_LIMIT`。这个值表示全平台从启用邀请模式开始累计可尝试的实际投递次数。事务内先核对邀请、预占余额、执行原有频率限制并记录挑战。只要调用了传输服务，就算超时或失败也保留这次预占。不要清零计数。调整上限前核对 `login_mail_usage.reserved` 和服务商剩余额度。其他程序共用云账号时，本服务无法保证云账号总用量。
+
+- 腾讯云 SES 使用香港区、共享 IP 和审核通过的纯文本模板。配置 `DEPLOYPOP_SES_ID`、`DEPLOYPOP_SES_KEY`、`DEPLOYPOP_SES_TEMPLATE`、`DEPLOYPOP_MAIL_FROM`、`DEPLOYPOP_MAIL_LIMIT`，同时保留数据库连接和校验密钥。仅给专用身份 [SendEmail 操作](https://cloud.tencent.com/document/product/598/70009)。模板变量 `{{code}}`，说明五分钟有效及仅在发起登录的终端输入。服务端固定主题、单一收件人和 [触发类发送](https://cloud.tencent.com/document/api/1288/51034)，不自动重发。SMTP 与 SES 互斥。
+- 普通自建 SMTP 配置加上同一限额即可使用邀请模式。未配置限额且未启用公网入口时保留原自建登录模式。临时开发收件箱不连接外部发信服务。
+- 启用 SES 时兼容原有隔离的本机运维账号。仅允许以 `.invalid` 结尾的保留地址，运维邮件仍写入受保护的本地收件目录，不参与外部邮件投递。无需兼容时删除两个 PILOT 设置。不允许把真实邮箱配置为本地收件地址。
+
+在受信管理机通过独立的数据库管理身份执行下列命令。每次执行后从标准输入提供一行邮箱，避免把邮箱写入命令行参数或历史。授予资格不会主动发信。向获邀者说明在项目目录执行 `deploypop deploy`，核对邮箱后查收一次性验证码。等身份验证成功再确认上传。邀请按邮箱原始本地部分匹配，无需邀请码。
+
+```sh
+bin/invite grant
+bin/invite status
+bin/invite revoke
+```
+
+状态为 `absent`、`invited`、`accepted` 或 `revoked`。重复授权保留原记录，撤销会同时吊销该用户全部 CLI 会话。再授权后旧挑战不能重发或登录。已有应用和数据不会被删除。撤销不会主动下线应用或撤回已发出的邮件。公开 API 不提供授予权限的接口。邀请与否会影响登录请求的响应，不能当作隐私保护机制。扩大内测前需补充入口层防滥用策略。
 
 ## 已实现
 

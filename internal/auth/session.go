@@ -94,6 +94,15 @@ func (s *Service) authorized(ctx context.Context, token string, run func(pgx.Tx,
 		if !hmac.Equal(hash, digest(secret)) {
 			return ErrDenied
 		}
+		if s.mailLimit > 0 && me.Email != s.operator {
+			var active bool
+			if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM login_invitations WHERE email_key=$1 AND revoked_at IS NULL)", me.Email).Scan(&active); err != nil {
+				return err
+			}
+			if !active {
+				return ErrDenied
+			}
+		}
 		if _, err = tx.Exec(ctx, "UPDATE cli_sessions SET last_used_at=clock_timestamp() WHERE id=$1", id); err != nil {
 			return err
 		}

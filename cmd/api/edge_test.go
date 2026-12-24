@@ -81,3 +81,33 @@ func TestPilotIsolation(t *testing.T) {
 		t.Fatal("ambiguous delivery")
 	}
 }
+
+func TestManagedMailFailsClosed(t *testing.T) {
+	for _, name := range []string{"DEV_MAIL_DIR", "PILOT_INBOX", "PILOT_EMAIL", "SMTP_ADDR", "MAIL_LIMIT", "SES_KEY"} {
+		t.Setenv("DEPLOYPOP_"+name, "")
+	}
+	t.Setenv("DEPLOYPOP_AUTH_KEY", strings.Repeat("ab", 32))
+	t.Setenv("DEPLOYPOP_PUBLIC_API_HOST", "api.example.test")
+	t.Setenv("DEPLOYPOP_SES_ID", "example")
+	t.Setenv("DEPLOYPOP_MAIL_FROM", "login@example.test")
+	t.Setenv("DEPLOYPOP_SES_TEMPLATE", "42")
+	const addr = "127.0.0.1:8080"
+	if _, err := authentication(nil, addr); err == nil {
+		t.Fatal("missing key")
+	}
+	t.Setenv("DEPLOYPOP_SES_KEY", "synthetic")
+	for _, v := range []string{"", "0", "-1", "not-a-number"} {
+		t.Setenv("DEPLOYPOP_MAIL_LIMIT", v)
+		if _, err := authentication(nil, addr); err == nil {
+			t.Fatal("invalid limit")
+		}
+	}
+	t.Setenv("DEPLOYPOP_MAIL_LIMIT", "5")
+	if _, err := authentication(nil, addr); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DEPLOYPOP_SMTP_ADDR", "smtp.example.test:465")
+	if _, err := authentication(nil, addr); err == nil {
+		t.Fatal("ambiguous transport")
+	}
+}

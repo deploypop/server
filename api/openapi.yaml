@@ -44,6 +44,7 @@ paths:
     post:
       operationId: startLogin
       summary: Request an email code for this CLI process
+      description: Invite-only services require an active email grant. Requests share a cumulative mail budget. Request acceptance does not guarantee inbox delivery.
       requestBody:
         required: true
         content:
@@ -60,7 +61,7 @@ paths:
       responses:
         '202': {$ref: '#/components/responses/Accepted'}
         '400': {$ref: '#/components/responses/Error'}
-        '401': {description: Login is restricted to an invited pilot account}
+        '401': {description: An active invitation is required}
         '429': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
   /v1/auth/challenges/{id}/resend:

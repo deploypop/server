@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/deploypop/server/internal/auth"
@@ -16,6 +17,13 @@ import (
 func authentication(db auth.DB, addr string) (*auth.Service, error) {
 	var key [32]byte
 	pilot, allowed := os.Getenv("DEPLOYPOP_PILOT_INBOX"), os.Getenv("DEPLOYPOP_PILOT_EMAIL")
+	sesID, sesKey, template := os.Getenv("DEPLOYPOP_SES_ID"), os.Getenv("DEPLOYPOP_SES_KEY"), os.Getenv("DEPLOYPOP_SES_TEMPLATE")
+	sesConfigured := sesID != "" || sesKey != "" || template != ""
+	smtp := os.Getenv("DEPLOYPOP_SMTP_ADDR")
+	capText := os.Getenv("DEPLOYPOP_MAIL_LIMIT")
+	if sesConfigured && (smtp != "" || os.Getenv("DEPLOYPOP_DEV_MAIL_DIR") != "") {
+		return nil, errors.New("select one mail transport")
+	}
 	if pilot != "" || allowed != "" {
 		ap, err := netip.ParseAddrPort(addr)
 		info, e := os.Lstat(pilot)
@@ -37,12 +45,32 @@ func authentication(db auth.DB, addr string) (*auth.Service, error) {
 		return nil, errors.New("DEPLOYPOP_AUTH_KEY must contain 32 random bytes encoded as hex")
 	}
 	copy(key[:], raw)
-	if pilot != "" {
+	if pilot != "" && !sesConfigured && capText == "" {
 		return auth.NewPilot(db, key, delivery.Inbox(pilot), allowed)
 	}
-	sender, err := delivery.NewSMTP(os.Getenv("DEPLOYPOP_SMTP_ADDR"), os.Getenv("DEPLOYPOP_SMTP_USER"), os.Getenv("DEPLOYPOP_SMTP_PASSWORD"), os.Getenv("DEPLOYPOP_MAIL_FROM"))
+	var sender auth.Sender
+	from := os.Getenv("DEPLOYPOP_MAIL_FROM")
+	if sesConfigured {
+		sender, err = delivery.NewSES(sesID, sesKey, from, template)
+	} else {
+		sender, err = delivery.NewSMTP(smtp, os.Getenv("DEPLOYPOP_SMTP_USER"), os.Getenv("DEPLOYPOP_SMTP_PASSWORD"), from)
+	}
 	if err != nil {
 		return nil, err
+	}
+	if sesConfigured || capText != "" || os.Getenv("DEPLOYPOP_PUBLIC_API_HOST") != "" {
+		limit, err := strconv.Atoi(capText)
+		if err != nil || limit <= 0 {
+			return nil, errors.New("positive cumulative mail limit required")
+		}
+		var local auth.Sender
+		if pilot != "" {
+			if !strings.HasSuffix(allowed, ".invalid") {
+				return nil, errors.New("local operator requires a reserved address")
+			}
+			local = delivery.Inbox(pilot)
+		}
+		return auth.NewInvited(db, key, sender, limit, allowed, local)
 	}
 	return auth.New(db, key, sender), nil
 }

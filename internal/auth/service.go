@@ -42,10 +42,13 @@ type Sender interface {
 }
 
 type Service struct {
-	db     DB
-	key    [32]byte
-	sender Sender
-	pilot  string
+	db        DB
+	key       [32]byte
+	sender    Sender
+	pilot     string
+	operator  string
+	local     Sender
+	mailLimit int
 }
 
 func New(db DB, key [32]byte, sender Sender) *Service {
@@ -175,6 +178,7 @@ func (s *Service) Resend(ctx context.Context, id, proof, source string) (Challen
 func (s *Service) issue(ctx context.Context, email string, hash []byte, id, source string) (Challenge, error) {
 	var c Challenge
 	var generation int
+	original := id
 	n, err := rand.Int(rand.Reader, big.NewInt(100000000))
 	if err != nil {
 		return c, err
@@ -205,8 +209,11 @@ func (s *Service) issue(ctx context.Context, email string, hash []byte, id, sour
 			}
 			generation++
 		}
-		if s.pilot != "" && email != s.pilot {
-			return ErrDenied
+		if err := s.invited(ctx, tx, email, original, false); err != nil {
+			return err
+		}
+		if err := s.reserveMail(ctx, tx, email); err != nil {
+			return err
 		}
 		if err := s.budget(ctx, tx, "login_mail", email, source); err != nil {
 			return err
@@ -227,7 +234,11 @@ func (s *Service) issue(ctx context.Context, email string, hash []byte, id, sour
 	}
 	// Do not hold a transaction open across SMTP. An uncertain result is not retried.
 	state := "sent"
-	if err := s.sender.Send(ctx, email, code); err != nil {
+	sender := s.sender
+	if email == s.operator {
+		sender = s.local
+	}
+	if err := sender.Send(ctx, email, code); err != nil {
 		state = "failed"
 	}
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
@@ -273,8 +284,8 @@ func (s *Service) Login(ctx context.Context, in Verify, source string) (Login, e
 		if !hmac.Equal(hash, digest(proof)) {
 			return ErrDenied
 		}
-		if s.pilot != "" && email != s.pilot {
-			return ErrDenied
+		if err := s.invited(ctx, tx, email, in.ID, true); err != nil {
+			return err
 		}
 		if err = s.budget(ctx, tx, "login_attempt", email, source); err != nil {
 			return err
@@ -292,6 +303,9 @@ func (s *Service) Login(ctx context.Context, in Verify, source string) (Login, e
 			return ErrDenied
 		}
 		out, err = createSession(ctx, tx, email, in.Device)
+		if err == nil && out.Token != "" && s.mailLimit > 0 && email != s.operator {
+			_, err = tx.Exec(ctx, "UPDATE login_invitations SET accepted_at=clock_timestamp() WHERE email_key=$1 AND accepted_at IS NULL", email)
+		}
 		return err
 	})
 	if err != nil {

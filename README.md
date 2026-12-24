@@ -1,6 +1,6 @@
 # DeployPop Server
 
-DeployPop 的 Go 服务端。当前提供 HTTP 健康检查、PostgreSQL 迁移和按工作区授权的应用状态查询。已接入邮箱验证码、个人工作区和设备会话，支持创建应用、登记发布、接收源码和排队。可选 [Build Agent](docs/build.md) 已接通隔离构建、npm 缓存和镜像交付。接入 [Publisher 和 Gateway](docs/publisher.md) 后，可在私有环境首次部署、原址更新、验收和回滚。已接入[运行状态、日志与自动恢复](docs/runtime.md)。[公网 HTTPS](docs/edge.md) 已进入受控内测。
+DeployPop 的 Go 服务端。当前提供 HTTP 健康检查、PostgreSQL 迁移和按工作区授权的应用状态查询。已接入邮箱验证码、个人工作区和设备会话，支持创建应用、登记发布、接收源码和排队。可选 [Build Agent](docs/build.md) 已接通隔离构建、npm 缓存和镜像交付。接入 [Publisher 和 Gateway](docs/publisher.md) 后，可在私有环境首次部署、原址更新、验收和回滚。已接入[运行状态、日志与自动恢复](docs/runtime.md)。[公网 HTTPS](docs/edge.md) 和[真实邮箱邀请](docs/login.md)已进入受控内测。
 
 [登录与发信配置](docs/login.md) · [架构与资源模型](docs/architecture.md) · [OpenAPI 3.1](api/openapi.yaml) · [数据表](internal/postgres/migrations/001_core.sql)
 
