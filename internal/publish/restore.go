@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/deploypop/server/internal/appquota"
 	"github.com/deploypop/server/internal/auth"
 	"github.com/jackc/pgx/v5"
 )
@@ -73,6 +74,19 @@ func (s *Service) Restore(ctx context.Context, token, appID, key string, in Roll
 		}
 		if current != in.Current {
 			return ErrConflict
+		}
+		if s.sessions.RequiresInvitation(me.Email) {
+			var runtime string
+			err = tx.QueryRow(ctx, `SELECT runtime FROM releases WHERE service_id=$1 AND ordinal=$2 AND status='verified' AND runtime IS NOT NULL`, service, in.Ordinal).Scan(&runtime)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrConflict
+			}
+			if err != nil {
+				return err
+			}
+			if err = appquota.Check(ctx, tx, me.WorkspaceID, appID, runtime); err != nil {
+				return err
+			}
 		}
 		if err = replacePending(ctx, tx, service, ""); err != nil {
 			return err

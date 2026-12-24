@@ -8,15 +8,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/deploypop/server/internal/appquota"
 	"github.com/jackc/pgx/v5"
 )
 
 type Identity struct {
-	UserID      string    `json:"user_id"`
-	Email       string    `json:"email"`
-	WorkspaceID string    `json:"workspace_id"`
-	SessionID   string    `json:"session_id"`
-	Expires     time.Time `json:"expires_at"`
+	AppQuota    *appquota.Usage `json:"app_quota,omitempty"`
+	UserID      string          `json:"user_id"`
+	Email       string          `json:"email"`
+	WorkspaceID string          `json:"workspace_id"`
+	SessionID   string          `json:"session_id"`
+	Expires     time.Time       `json:"expires_at"`
 }
 
 type Login struct {
@@ -94,7 +96,7 @@ func (s *Service) authorized(ctx context.Context, token string, run func(pgx.Tx,
 		if !hmac.Equal(hash, digest(secret)) {
 			return ErrDenied
 		}
-		if s.mailLimit > 0 && me.Email != s.operator {
+		if s.RequiresInvitation(me.Email) {
 			var active bool
 			if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM login_invitations WHERE email_key=$1 AND revoked_at IS NULL)", me.Email).Scan(&active); err != nil {
 				return err
@@ -112,7 +114,15 @@ func (s *Service) authorized(ctx context.Context, token string, run func(pgx.Tx,
 
 func (s *Service) Me(ctx context.Context, token string) (Identity, error) {
 	var out Identity
-	err := s.authorized(ctx, token, func(_ pgx.Tx, me Identity, _ bool) error { out = me; return nil })
+	err := s.authorized(ctx, token, func(tx pgx.Tx, me Identity, _ bool) error {
+		out = me
+		if !s.RequiresInvitation(me.Email) {
+			return nil
+		}
+		var err error
+		out.AppQuota, err = appquota.Current(ctx, tx, me.WorkspaceID)
+		return err
+	})
 	return out, err
 }
 

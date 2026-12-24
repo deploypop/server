@@ -65,11 +65,17 @@ func Invite(ctx context.Context, db DB, action, raw string) (string, error) {
 	return state, err
 }
 
+// RequiresInvitation identifies hosted creators from the authenticated
+// address. Local development and the separate operator login are not grants.
+func (s *Service) RequiresInvitation(email string) bool {
+	return s.mailLimit > 0 && email != s.operator
+}
+
 func (s *Service) invited(ctx context.Context, tx pgx.Tx, email, id string, login bool) error {
 	if s.pilot != "" && email != s.pilot {
 		return ErrDenied
 	}
-	if s.mailLimit == 0 || email == s.operator {
+	if !s.RequiresInvitation(email) {
 		return nil
 	}
 	// A re-grant must never revive an earlier challenge, including a resend.
@@ -93,7 +99,7 @@ func (s *Service) invited(ctx context.Context, tx pgx.Tx, email, id string, logi
 }
 
 func (s *Service) reserveMail(ctx context.Context, tx pgx.Tx, email string) error {
-	if s.mailLimit == 0 || email == s.operator {
+	if !s.RequiresInvitation(email) {
 		return nil
 	}
 	tag, err := tx.Exec(ctx, `UPDATE login_mail_usage SET reserved=reserved+1 WHERE singleton AND reserved<$1`, s.mailLimit)

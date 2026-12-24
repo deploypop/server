@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/deploypop/server/internal/appquota"
 	"github.com/deploypop/server/internal/auth"
 	"github.com/jackc/pgx/v5"
 )
@@ -122,6 +123,11 @@ func (s *Service) Create(ctx context.Context, token, key string, in Create) (App
 				return ErrConflict
 			}
 		} else if err == nil {
+			if s.sessions.RequiresInvitation(me.Email) {
+				if err := appquota.Check(ctx, tx, me.WorkspaceID, id, ""); err != nil {
+					return err
+				}
+			}
 			// An opaque reservation, never a claim that DNS or a live route exists.
 			_, err = tx.Exec(ctx, `INSERT INTO services(workspace_id,app_id,hostname) VALUES($1,$2,$3)`, me.WorkspaceID, id, id+".apps.invalid")
 		}
@@ -267,6 +273,11 @@ func (s *Service) Register(ctx context.Context, token, appID, key string, in Reg
 		}
 		if mismatch {
 			return ErrConflict
+		}
+		if s.sessions.RequiresInvitation(me.Email) {
+			if err = appquota.Check(ctx, tx, me.WorkspaceID, appID, in.Runtime); err != nil {
+				return err
+			}
 		}
 		if err = replacePending(ctx, tx, service, in.Replace); err != nil {
 			return err

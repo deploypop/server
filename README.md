@@ -4,6 +4,8 @@ DeployPop 的 Go 服务端。当前提供 HTTP 健康检查、PostgreSQL 迁移�
 
 [登录与发信配置](docs/login.md) · [架构与资源模型](docs/architecture.md) · [OpenAPI 3.1](api/openapi.yaml) · [数据表](internal/postgres/migrations/001_core.sql)
 
+[受邀账号应用限额](docs/architecture.md#受邀用户的应用限额)已在隔离环境验证。静态目录和 Vite 共 10 个，所有 Node.js 应用共 1 个。应用继续公开访问。
+
 ## 本地验证
 
 使用 Go 1.26、Make 和支持竞态检测的 C 编译器。集成测试还需要 Bash、Python 3 和 PostgreSQL 16 的本机二进制文件。请以普通用户运行。

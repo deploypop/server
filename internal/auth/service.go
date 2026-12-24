@@ -18,6 +18,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/deploypop/server/internal/appquota"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -303,7 +304,11 @@ func (s *Service) Login(ctx context.Context, in Verify, source string) (Login, e
 			return ErrDenied
 		}
 		out, err = createSession(ctx, tx, email, in.Device)
-		if err == nil && out.Token != "" && s.mailLimit > 0 && email != s.operator {
+		if err == nil && out.Token != "" && s.RequiresInvitation(email) {
+			out.AppQuota, err = appquota.Current(ctx, tx, out.WorkspaceID)
+			if err != nil {
+				return err
+			}
 			_, err = tx.Exec(ctx, "UPDATE login_invitations SET accepted_at=clock_timestamp() WHERE email_key=$1 AND accepted_at IS NULL", email)
 		}
 		return err

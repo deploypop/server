@@ -197,6 +197,7 @@ paths:
       responses:
         '201': {$ref: '#/components/responses/App'}
         '409': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/AppLimit'}
         default: {$ref: '#/components/responses/Error'}
   /v1/apps/{app}:
     get:
@@ -255,6 +256,7 @@ paths:
       responses:
         '202': {$ref: '#/components/responses/Release'}
         '409': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/AppLimit'}
         default: {$ref: '#/components/responses/Error'}
   /v1/apps/{app}/releases:
     get:
@@ -318,6 +320,7 @@ paths:
         '409': {$ref: '#/components/responses/Error'}
         '413': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/AppLimit'}
         default: {$ref: '#/components/responses/Error'}
   /v1/releases/{id}:
     get:
@@ -441,16 +444,37 @@ components:
         upload_path: {type: string, description: Relative API path while waiting for upload}
         verified_release_id: {type: string, format: uuid}
     Hex32: {type: string, pattern: '^[a-f0-9]{64}$', writeOnly: true}
+    AppQuota:
+      type: object
+      description: Invited accounts only. IDs include untyped apps. Current releases and pending replacements reserve one slot per class per app. Persistent database bindings retain a backend slot on failure.
+      required: [apps, app_limit, static, static_limit, backend, backend_limit]
+      properties:
+        apps: {type: integer, minimum: 0}
+        app_limit: {type: integer, const: 11}
+        static: {type: integer, minimum: 0, description: Static directories and Vite builds}
+        static_limit: {type: integer, const: 10}
+        backend: {type: integer, minimum: 0, description: All Node apps with or without a database}
+        backend_limit: {type: integer, const: 1}
     Identity:
       type: object
       required: [user_id, email, workspace_id, session_id, expires_at]
       properties:
+        app_quota: {$ref: '#/components/schemas/AppQuota'}
         user_id: {type: string, format: uuid}
         email: {type: string, format: email}
         workspace_id: {type: string, format: uuid}
         session_id: {type: string, format: uuid}
         expires_at: {type: string, format: date-time}
   responses:
+    AppLimit:
+      description: App ID cap, static or backend capacity reached, or temporary queue saturation (rate_limited). An existing app can update within its current class.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [status]
+            properties:
+              status: {type: string, enum: [app_limit, static_app_limit, backend_app_limit, rate_limited]}
     App:
       description: Application and current release pointers
       content:

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/deploypop/server/internal/appquota"
 	"github.com/deploypop/server/internal/auth"
 	"github.com/deploypop/server/internal/publish"
 )
@@ -53,6 +54,12 @@ func route(m *http.ServeMux, pattern string, code int, f handler) {
 				status(w, 403, "recent_login_required")
 			case errors.Is(err, auth.ErrNotFound):
 				status(w, 404, "not_found")
+			case errors.Is(err, appquota.ErrStatic):
+				status(w, 429, "static_app_limit")
+			case errors.Is(err, appquota.ErrBackend):
+				status(w, 429, "backend_app_limit")
+			case errors.Is(err, appquota.ErrApps):
+				status(w, 429, "app_limit")
 			case errors.Is(err, auth.ErrLimited):
 				status(w, 429, "rate_limited")
 			default:
