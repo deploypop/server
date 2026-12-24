@@ -293,6 +293,10 @@ paths:
               required: [runtime, source_sha256, size_bytes]
               properties:
                 runtime: {$ref: '#/components/schemas/Runtime'}
+                sqlite_file:
+                  type: string
+                  pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,62}[.](db|sqlite|sqlite3)$'
+                  description: Node only. File basename inside the service data directory. Keep unchanged on updates.
                 source_sha256: {$ref: '#/components/schemas/SourceDigest'}
                 size_bytes: {type: integer, minimum: 1, maximum: 26214400}
                 replace_release_id:
@@ -371,6 +375,7 @@ components:
         app_id: {type: string, format: uuid}
         name: {type: string}
         hostname: {type: string, description: Reserved name only. No live URL is implied.}
+        sqlite_file: {type: string, description: Reserved SQLite file basename for this app, readOnly: true}
         latest_release_id: {type: string, format: uuid}
         active_release_id: {type: string, format: uuid}
         active_status: {type: string, enum: [uploading, queued, building, built, deploying, verifying]}
@@ -384,6 +389,7 @@ components:
         ordinal: {type: integer, minimum: 1}
         status: {type: string, enum: [waiting_upload, uploading, queued, building, built, deploying, verifying, verified, expired, failed, cancelled]}
         runtime: {$ref: '#/components/schemas/Runtime'}
+        sqlite_file: {type: string, description: Requested logical SQLite file name, readOnly: true}
         source_sha256: {$ref: '#/components/schemas/SourceDigest'}
         size_bytes: {type: integer}
         upload_expires_at: {type: string, format: date-time}

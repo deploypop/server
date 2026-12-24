@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="798" viewBox="0 0 1100 798" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="864" viewBox="0 0 1100 864" role="img" aria-labelledby="title desc">
 <title id="title">DeployPop · 应用归属与发布记录</title>
-<desc id="desc">同一工作区里的两个工具各有独立的服务。询价工具的第二版构建失败，第一版仍为已验证版本。运行状态和日志取自已验收版本，重启不会新增发布。</desc>
-<rect width="1100" height="798" fill="white"/>
+<desc id="desc">同一工作区里的两个工具各有独立的服务。询价工具的第二版构建失败，第一版仍为已验证版本。运行状态和日志取自已验收版本，重启不会新增发布。询价工具按服务保留 SQLite 和附件。</desc>
+<rect width="1100" height="864" fill="white"/>
 <style>
 text {font:21px 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif; fill:#111}
 .heading {font-size:27px;font-weight:700}
@@ -40,4 +40,7 @@ rect.box,path {stroke:#111;stroke-width:2;fill:none}
 <text x="40" y="716" class="heading">已接通</text>
 <text x="190" y="715">上传 → 隔离构建 → 启动候选 → 原址验收 → 确认版本</text>
 <text x="190" y="757" class="sub">私有实测　进程、运行机、网关重启后原址恢复。可查状态和日志。</text>
+<path d="M38 784H1064"/>
+<text x="40" y="832" class="heading">单机实测</text>
+<text x="190" y="830" class="sub">询价工具主站 → 独立 data/ 卷 → SQLite 与附件随服务保留。更新先停旧版，再挂原卷。</text>
 </svg>

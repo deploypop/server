@@ -62,9 +62,21 @@ func (p *Publisher) probe(ctx context.Context, site string, j Job, key string) b
 	return err == nil
 }
 
-func (p *Publisher) Process(ctx context.Context, j Job) (string, error) {
+func (p *Publisher) Process(ctx context.Context, j Job) (code string, failure error) {
 	ctx, cancel := context.WithTimeout(ctx, 115*time.Second)
 	defer cancel()
+	if j.SQLite != "" {
+		defer func() {
+			if failure != nil && j.Previous != "" && j.Volume != "" {
+				if p.resume(j) != nil {
+					slog.Warn("could not confirm previous writer recovery", "operation", j.Operation)
+				}
+			}
+		}()
+		if err := p.prepare(ctx, &j); err != nil {
+			return "STORAGE_FAILED", err
+		}
+	}
 	t, err := p.Swarm.Start(ctx, j)
 	if err != nil {
 		return "PUBLISH_FAILED", err
@@ -136,7 +148,15 @@ func (p *Publisher) Run(ctx context.Context) {
 			if err != nil {
 				slog.Warn("deployment failed", "operation", j.Operation, "code", code)
 				if ctx.Err() == nil {
-					_ = p.Queue.Failed(j, code)
+					if p.Queue.Failed(j, code) == nil && j.SQLite != "" {
+						// Start may have created the service before validation or
+						// Accepted failed. It cannot keep writing after failure.
+						if id, e := p.Swarm.candidate(ctx, j); e == nil && id != "" && id != j.Previous {
+							if p.Swarm.Remove(ctx, j, id) != nil {
+								slog.Warn("failed writer cleanup pending", "operation", j.Operation)
+							}
+						}
+					}
 				}
 			} else {
 				slog.Info("verified", "operation", j.Operation)

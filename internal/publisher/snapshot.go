@@ -25,10 +25,10 @@ const noTrial = ` NOT EXISTS (SELECT 1 FROM deployments p WHERE p.service_id=s.i
 func (q Queue) Watches(ctx context.Context, cluster string) ([]Watch, error) {
 	var out []Watch
 	err := pgx.BeginFunc(ctx, q.DB, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT s.id::text,s.app_id::text,s.generation,s.network_ref,s.observed_at,d.operation_id::text,d.release_id::text,d.desired_digest,
+		rows, err := tx.Query(ctx, `SELECT coalesce(r.sqlite_file,''),coalesce(b.id::text,''),s.id::text,s.app_id::text,s.generation,s.network_ref,s.observed_at,d.operation_id::text,d.release_id::text,d.desired_digest,
    d.swarm_service_id,d.spec_version,host(d.backend_ip),coalesce(x.task_ref,d.evidence->>'task',''),coalesce(x.gateway_started,''),CASE WHEN x.recovered_at IS NULL THEN coalesce(x.reason,'') ELSE '' END
    FROM services s JOIN deployments d ON d.release_id=s.verified_release_id AND d.service_id=s.id
-   JOIN apps a ON a.id=s.app_id JOIN workspaces w ON w.id=a.workspace_id
+   JOIN releases r ON r.id=d.release_id LEFT JOIN service_storage b ON b.service_id=s.id AND r.sqlite_file=b.sqlite_file JOIN apps a ON a.id=s.app_id JOIN workspaces w ON w.id=a.workspace_id
    LEFT JOIN runtime_snapshots x ON x.service_id=s.id AND x.release_id=d.release_id
    WHERE s.cluster_id=$1 AND s.cluster_id=d.cluster_id AND s.swarm_service_id=d.swarm_service_id AND d.retired_at IS NULL
    AND d.backend_ip IS NOT NULL AND s.network_ref IS NOT NULL AND s.observed_at IS NOT NULL
@@ -40,7 +40,7 @@ func (q Queue) Watches(ctx context.Context, cluster string) ([]Watch, error) {
 		defer rows.Close()
 		for rows.Next() {
 			var w Watch
-			err = rows.Scan(&w.Service, &w.App, &w.Generation, &w.Network, &w.Observed, &w.Operation, &w.Release, &w.Digest, &w.Target.ID, &w.Target.Version, &w.Target.IP, &w.LastTask, &w.GatewayStart, &w.OpenIncident)
+			err = rows.Scan(&w.SQLite, &w.Volume, &w.Service, &w.App, &w.Generation, &w.Network, &w.Observed, &w.Operation, &w.Release, &w.Digest, &w.Target.ID, &w.Target.Version, &w.Target.IP, &w.LastTask, &w.GatewayStart, &w.OpenIncident)
 			if err != nil {
 				return err
 			}

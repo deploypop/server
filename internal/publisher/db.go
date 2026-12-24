@@ -13,6 +13,7 @@ import (
 )
 
 type Job struct {
+	SQLite, Volume                                             string
 	ID, Operation, Release, Service, App, Digest, Lease, Probe string
 	Cluster, Network, Previous                                 string
 	Generation                                                 int64
@@ -41,10 +42,10 @@ func (q Queue) Claim(ctx context.Context) (Job, error) {
 		var allowed bool
 		var attempt int
 		err := tx.QueryRow(ctx, `SELECT j.id::text,j.operation_id::text,r.id::text,s.id::text,a.id::text,r.image_digest,s.generation,
- coalesce(s.cluster_id,''),coalesce(s.network_ref,''),coalesce(s.swarm_service_id,''),j.attempt,(`+authorized+`)`+binding+`
+ coalesce(s.cluster_id,''),coalesce(s.network_ref,''),coalesce(s.swarm_service_id,''),coalesce(r.sqlite_file,''),j.attempt,(`+authorized+`)`+binding+`
  WHERE j.kind='deploy' AND ((j.state='queued' AND r.status='built' AND j.not_before<=now()) OR
  (j.state='leased' AND r.status IN ('deploying','verifying') AND j.lease_until<=clock_timestamp()))
- ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j,r,s SKIP LOCKED`).Scan(&job.ID, &job.Operation, &job.Release, &job.Service, &job.App, &job.Digest, &job.Generation, &job.Cluster, &job.Network, &job.Previous, &attempt, &allowed)
+ ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j,r,s SKIP LOCKED`).Scan(&job.ID, &job.Operation, &job.Release, &job.Service, &job.App, &job.Digest, &job.Generation, &job.Cluster, &job.Network, &job.Previous, &job.SQLite, &attempt, &allowed)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -75,8 +76,8 @@ func (q Queue) guard(ctx context.Context, j Job, f func(pgx.Tx) error) error {
 		err := tx.QueryRow(ctx, `SELECT (`+authorized+`)`+binding+`
  WHERE j.id=$1 AND j.lease_owner=$2 AND j.state='leased' AND j.lease_until>clock_timestamp()
  AND j.operation_id=$3 AND j.kind='deploy' AND r.id=$4 AND r.image_digest=$5 AND s.generation=$6
- AND s.id=$7 AND a.id=$8 AND r.status IN ('deploying','verifying') FOR UPDATE OF j,r,s FOR SHARE OF a,w,m,u,c`,
-			j.ID, j.Lease, j.Operation, j.Release, j.Digest, j.Generation, j.Service, j.App).Scan(&ok)
+ AND s.id=$7 AND a.id=$8 AND coalesce(r.sqlite_file,'')=$9 AND r.status IN ('deploying','verifying') FOR UPDATE OF j,r,s FOR SHARE OF a,w,m,u,c`,
+			j.ID, j.Lease, j.Operation, j.Release, j.Digest, j.Generation, j.Service, j.App, j.SQLite).Scan(&ok)
 		if err != nil {
 			return err
 		}
@@ -135,6 +136,15 @@ func (q Queue) Trial(ctx context.Context, j Job) error {
 
 func (q Queue) Verified(ctx context.Context, j Job, t Target, site, hostname string) error {
 	return q.guard(ctx, j, func(tx pgx.Tx) error {
+		if j.SQLite != "" {
+			var ok bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM service_storage WHERE service_id=$1 AND id=$2 AND sqlite_file=$3 AND cluster_id=$4 AND initialized_at IS NOT NULL)", j.Service, j.Volume, j.SQLite, t.Cluster).Scan(&ok); err != nil {
+				return err
+			}
+			if !ok {
+				return stale
+			}
+		}
 		// Evidence first. Foreign keys forbid moving a verified pointer ahead of it.
 		tag, err := tx.Exec(ctx, `UPDATE deployments SET state='verified',verified_at=clock_timestamp(),trial_until=NULL,probe_key=NULL,
  evidence=jsonb_build_object('task',$3::text,'url',$4::text,'release',release_id,'digest',desired_digest,'checks',3)
@@ -210,7 +220,7 @@ func (q Queue) Retire(ctx context.Context, s Swarm) error {
 		return err
 	}
 	if err = s.Remove(ctx, j, id); err != nil {
-		if rows, e := docker(ctx, "service", "ls", "-q", "--no-trunc", "--filter", "id="+id); e != nil || rows != "" {
+		if rows, e := docker(ctx, "service", "ls", "-q", "--filter", "id="+id); e != nil || rows != "" {
 			return err
 		}
 	}

@@ -19,7 +19,7 @@ import (
 	"github.com/deploypop/server/internal/build"
 )
 
-const base = "node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400"
+const base = build.NodeImage
 
 func docker(ctx context.Context, args ...string) *exec.Cmd {
 	return exec.CommandContext(ctx, "docker", args...)

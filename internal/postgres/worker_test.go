@@ -3,9 +3,11 @@
 package postgres
 
 import (
+	"archive/zip"
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,8 +15,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/deploypop/server/internal/auth"
 	"github.com/deploypop/server/internal/build"
 	"github.com/deploypop/server/internal/publish"
+	"github.com/deploypop/server/internal/publisher"
 )
 
 func workerTests(t *testing.T, db *Store, s *publish.Service, token string, in publish.Register, data []byte) {
@@ -123,5 +127,92 @@ func workerTests(t *testing.T, db *Store, s *publish.Service, token string, in p
 			call("finish", build.Result{Lease: claim().Lease}, 204)
 			return rel
 		})
+	})
+
+	t.Run("storage", func(t *testing.T) {
+		must := func(err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		f, err := zw.Create("package.json")
+		must(err)
+		_, err = f.Write([]byte(`{"scripts":{"start":"node app.js"}}`))
+		must(err)
+		must(zw.Close())
+		data = buf.Bytes()
+		in = publish.Register{Runtime: "node", SHA: fmt.Sprintf("%x", sha256.Sum256(data)), Bytes: int64(len(data)), SQLite: "app.db"}
+		q := publisher.Queue{DB: db}
+		var prior string
+		for i := 0; i < 2; i++ {
+			a, err = s.Create(ctx, token, fmt.Sprintf("persistent-app-%03d", i), publish.Create{Name: "duplicate"})
+			must(err)
+			for _, name := range []string{"../app.db", "abc/other.db", "file.sqlite,ro", "/absolute.db", "file.txt"} {
+				bad := in
+				bad.SQLite = name
+				if _, err := s.Register(ctx, token, a.ID, key, bad); !errors.Is(err, auth.ErrInvalid) {
+					t.Fatal("unsafe filename", err)
+				}
+			}
+			rel := submit(key)
+			if rel.SQLite != in.SQLite {
+				t.Fatal("missing upload receipt")
+			}
+			tag.Store(rel.ID + "-1")
+			call("finish", build.Result{Lease: claim().Lease}, 204)
+			job, err := q.Claim(ctx)
+			must(err)
+			if job.App != a.ID || job.SQLite != in.SQLite {
+				t.Fatal("wrong storage request")
+			}
+			init, err := q.Reserve(ctx, &job, "cluster", "worker")
+			must(err)
+			if init || job.Volume == "" || job.Volume == prior {
+				t.Fatal("reused another service's volume")
+			}
+			prior = job.Volume
+			if _, err := db.pool.Exec(ctx, "DELETE FROM service_storage WHERE service_id=$1", job.Service); err == nil {
+				t.Fatal("lost reserved storage identity")
+			}
+			if _, err := db.pool.Exec(ctx, "UPDATE service_storage SET id=gen_random_uuid() WHERE service_id=$1", job.Service); err == nil {
+				t.Fatal("replaced reserved storage identity")
+			}
+			must(q.Initialized(ctx, job))
+			again := job
+			init, err = q.Reserve(ctx, &again, "cluster", "worker")
+			must(err)
+			if !init || again.Volume != prior {
+				t.Fatal("lost binding on retry")
+			}
+			for _, target := range [][2]string{{"cluster", "other"}, {"other", "worker"}} {
+				if _, err = q.Reserve(ctx, &again, target[0], target[1]); err == nil {
+					t.Fatal("relocated binding")
+				}
+			}
+			forged := job
+			forged.SQLite = "other.db"
+			if _, err = q.Reserve(ctx, &forged, "cluster", "worker"); err == nil {
+				t.Fatal("changed leased filename")
+			}
+			must(q.Failed(job, "START_FAILED"))
+			if err = q.Initialized(ctx, job); err == nil {
+				t.Fatal("stale writer accepted")
+			}
+			for _, name := range []string{"", "another.db"} {
+				other := in
+				other.SQLite = name
+				if _, err = s.Register(ctx, token, a.ID, key+"new", other); !errors.Is(err, publish.ErrConflict) {
+					t.Fatal("dropped or changed storage", err)
+				}
+			}
+			got, err := s.Get(ctx, token, a.ID)
+			must(err)
+			if got.SQLite != "app.db" {
+				t.Fatal("binding not visible after failure")
+			}
+		}
 	})
 }

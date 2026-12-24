@@ -18,7 +18,7 @@ var digest = regexp.MustCompile("^sha256:[a-f0-9]{64}$")
 var uuid = regexp.MustCompile("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
 
 type Swarm struct {
-	Registry, Cluster, Node, Gateway string
+	Registry, Cluster, Node, Gateway, WorkerContext string
 }
 
 const owner = "io.deploypop.service"
@@ -107,8 +107,8 @@ func (s Swarm) validate(j Job, t Target, v service) bool {
 	return dockerID.MatchString(v.ID) && v.Spec.Name == "dp-web-"+j.Operation && v.Spec.Labels[owner] == j.Service && v.Spec.Labels[operation] == j.Operation &&
 		(t.ID == "" || t.ID == v.ID && t.Version == v.Version.Index) && v.Spec.Mode.Replicated.Replicas == 1 &&
 		c.Image == s.Registry+"/apps/"+j.App+"@"+j.Digest && c.ReadOnly && c.User == "1000:1000" && !c.Privileged &&
-		len(c.Command)+len(c.Args)+len(c.Env)+len(c.Groups)+len(c.Hosts) == 0 &&
-		len(c.Mounts)+len(c.Configs)+len(c.Secrets)+len(c.CapabilityAdd)+len(v.Endpoint.Ports) == 0 && slices.Contains(c.CapabilityDrop, "ALL") &&
+		len(c.Command)+len(c.Args)+len(c.Groups)+len(c.Hosts) == 0 &&
+		storageMatches(j, c.Mounts, c.Env) && len(c.Configs)+len(c.Secrets)+len(c.CapabilityAdd)+len(v.Endpoint.Ports) == 0 && slices.Contains(c.CapabilityDrop, "ALL") &&
 		len(spec.Networks) == 1 && spec.Networks[0].Target == t.Network &&
 		slices.Equal(spec.Placement.Constraints, []string{"node.id==" + s.Node}) &&
 		limits.NanoCPUs == 1e9 && limits.MemoryBytes == 384<<20 && limits.Pids == 128
@@ -138,13 +138,19 @@ func (s Swarm) Start(ctx context.Context, j Job) (Target, error) {
 	name := "dp-web-" + j.Operation
 	var v service
 	if err = inspect(ctx, "service", name, &v); err != nil {
-		_, createErr := docker(ctx, "service", "create", "--detach=true", "--name", name,
-			"--label", owner+"="+j.Service, "--label", operation+"="+j.Operation, "--with-registry-auth", "--no-resolve-image",
-			"--constraint", "node.id=="+s.Node, "--network", t.Network, "--replicas", "1",
+		args := []string{"service", "create", "--detach=true", "--name", name,
+			"--label", owner + "=" + j.Service, "--label", operation + "=" + j.Operation, "--with-registry-auth", "--no-resolve-image",
+			"--constraint", "node.id==" + s.Node, "--network", t.Network, "--replicas", "1",
 			"--limit-cpu", "1", "--limit-memory", "384M", "--limit-pids", "128",
 			"--cap-drop", "ALL", "--user", "1000:1000", "--read-only", "--log-driver", "json-file", "--log-opt", "max-size=1m", "--log-opt", "max-file=2",
-			"--restart-condition", "any", "--restart-delay", "5s", "--restart-max-attempts", "5", "--restart-window", "120s",
-			s.Registry+"/apps/"+j.App+"@"+j.Digest)
+			"--restart-condition", "any", "--restart-delay", "5s", "--restart-max-attempts", "5", "--restart-window", "120s"}
+		if j.SQLite != "" {
+			if !uuid.MatchString(j.Volume) || !filename.MatchString(j.SQLite) {
+				return t, stale
+			}
+			args = append(args, "--mount", j.mount(), "--env", "DATA_DIR=/app/data")
+		}
+		_, createErr := docker(ctx, append(args, s.Registry+"/apps/"+j.App+"@"+j.Digest)...)
 		if err = inspect(ctx, "service", name, &v); err != nil {
 			return t, fmt.Errorf("create service: %v", createErr)
 		}
