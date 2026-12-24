@@ -1,6 +1,6 @@
 # 在私有环境自动发布
 
-已在三机私有环境验证静态网站、Vite 和 Node.js 服务。平台管理员完成下方配置后，创作者在已有项目目录运行 `deploypop deploy`，按提示登录并确认目标和文件。更新仍用同一条命令。CLI 目前从源码运行，见 [CLI 用法](https://github.com/deploypop/cli)。默认 `make dev` 只演示上传排队。
+已在三机私有环境验证静态网站、Vite 和 Node.js 服务。平台管理员完成下方配置后，创作者在已有项目目录运行 `deploypop deploy`，按提示登录并确认目标和文件。更新仍用同一条命令。可通过 npm 或源码运行，见 [CLI 用法](https://github.com/deploypop/cli/blob/main/docs/README.zh-CN.md)。默认 `make dev` 只演示上传排队。
 
 ## 从镜像到可访问版本
 
