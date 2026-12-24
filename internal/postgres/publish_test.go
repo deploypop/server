@@ -99,6 +99,15 @@ func publishTests(t *testing.T, db *Store) {
 	request("POST", apps, a.Token, key, publish.Create{Name: "different"}, 409, nil)
 	appPath := apps + "/" + app.ID
 	request("GET", appPath, b.Token, "", nil, 404, nil)
+	for _, suffix := range []string{"/runtime", "/logs"} {
+		request("GET", appPath+suffix, "", "", nil, 401, nil)
+		request("GET", appPath+suffix, b.Token, "", nil, 404, nil)
+		var data publish.Runtime
+		request("GET", appPath+suffix, a.Token, "", nil, 200, &data)
+		if data.State != "unpublished" || data.Lines != nil {
+			t.Fatal("unexpected prior observation")
+		}
+	}
 	var other []publish.App
 	request("GET", apps, b.Token, "", nil, 200, &other)
 	if len(other) != 0 {

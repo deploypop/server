@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1100" height="798" viewBox="0 0 1100 798" role="img" aria-labelledby="title desc">
 <title id="title">DeployPop · 应用归属与发布记录</title>
-<desc id="desc">同一工作区里的两个工具各有独立的服务。询价工具的第二版构建失败，第一版仍为已验证版本。部署记录只对应已确认执行的发布。</desc>
+<desc id="desc">同一工作区里的两个工具各有独立的服务。询价工具的第二版构建失败，第一版仍为已验证版本。运行状态和日志取自已验收版本，重启不会新增发布。</desc>
 <rect width="1100" height="798" fill="white"/>
 <style>
 text {font:21px 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif; fill:#111}
@@ -9,7 +9,7 @@ text {font:21px 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif; f
 rect.box,path {stroke:#111;stroke-width:2;fill:none}
 </style>
 <text x="38" y="51" class="heading">01　长期保留的资源</text>
-<text x="576" y="51" class="heading">02　发布与失败示例（目标）</text>
+<text x="576" y="51" class="heading">02　发布与运行示例</text>
 <path d="M538 26V646 M38 78H1064"/>
 <rect class="box" x="40" y="111" width="453" height="82" rx="6"/>
 <text x="62" y="146">个人工作区　Workspace</text>
@@ -35,9 +35,9 @@ rect.box,path {stroke:#111;stroke-width:2;fill:none}
 <path d="M38 556H1064"/>
 <text x="40" y="604">应用 ID 和域名保留，业务数据独立管理。</text>
 <text x="580" y="604">最近尝试 v2　／　已验证 v1</text>
-<text class="sub" x="580" y="642">当前是否在线由运行观测单独判断。</text>
+<text class="sub" x="580" y="642">运行观测 v1　／　退出码 42 → 恢复在线</text>
 <path d="M38 673H1064"/>
 <text x="40" y="716" class="heading">已接通</text>
 <text x="190" y="715">上传 → 隔离构建 → 启动候选 → 原址验收 → 确认版本</text>
-<text x="190" y="757" class="sub">私有环境已实测。失败保留旧版，回滚复用已验收镜像。</text>
+<text x="190" y="757" class="sub">私有实测　进程、运行机、网关重启后原址恢复。可查状态和日志。</text>
 </svg>

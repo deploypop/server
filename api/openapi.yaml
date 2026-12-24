@@ -205,6 +205,32 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/App'}
         default: {$ref: '#/components/responses/Error'}
+  /v1/apps/{app}/runtime:
+    get:
+      operationId: getRuntime
+      security: [{bearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/AppID'}
+      responses:
+        '200':
+          description: Latest runtime check for the current verified release
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RuntimeSnapshot'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/apps/{app}/logs:
+    get:
+      operationId: getRuntimeLogs
+      security: [{bearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/AppID'}
+      responses:
+        '200':
+          description: Runtime check and bounded log snapshot for the current verified release
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RuntimeSnapshot'}
+        default: {$ref: '#/components/responses/Error'}
   /v1/apps/{app}/rollbacks:
     post:
       operationId: restoreRelease
@@ -322,6 +348,22 @@ components:
   schemas:
     Runtime: {type: string, enum: [static, vite, node]}
     SourceDigest: {type: string, pattern: '^[a-f0-9]{64}$'}
+    RuntimeSnapshot:
+      type: object
+      required: [state]
+      properties:
+        state: {type: string, enum: [unpublished, unknown, running, unhealthy, sleeping, stopped]}
+        ordinal: {type: integer, minimum: 1, description: Current verified revision}
+        observed_at: {type: string, format: date-time}
+        reason: {type: string, description: Most recent incident code including process exits such as PROCESS_EXIT_42}
+        incident_at: {type: string, format: date-time}
+        recovered_at: {type: string, format: date-time}
+        logs_at: {type: string, format: date-time, description: Last collection time on the logs endpoint}
+        lines:
+          type: array
+          maxItems: 50
+          description: Timestamped lines on the logs endpoint only
+          items: {type: string}
     App:
       type: object
       required: [app_id, name, hostname]

@@ -155,6 +155,9 @@ func (q Queue) Verified(ctx context.Context, j Job, t Target, site, hostname str
 		if err != nil {
 			return err
 		}
+		if _, err = tx.Exec(ctx, "DELETE FROM runtime_snapshots WHERE service_id=$1", j.Service); err != nil {
+			return err
+		}
 		return terminal(ctx, tx, j, "succeeded")
 	})
 }

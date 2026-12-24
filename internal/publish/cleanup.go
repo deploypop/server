@@ -19,7 +19,7 @@ func (s *Service) Maintain(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		if err := s.Sweep(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("source cleanup incomplete, retry scheduled")
+			slog.Warn("storage cleanup incomplete, retry scheduled")
 		}
 		select {
 		case <-ctx.Done():
@@ -38,6 +38,10 @@ func (s *Service) Sweep(ctx context.Context) error {
 	}
 	live := make(map[string]bool)
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE runtime_snapshots SET lines=NULL,logs_at=NULL
+    WHERE logs_at <= now()-interval '24 hours'`); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE releases SET status='failed',error_code='UPLOAD_EXPIRED',
     upload_lease_until=NULL,candidate_ref=NULL WHERE status='uploading' AND upload_expires_at<=now()
     AND (upload_lease_until IS NULL OR upload_lease_until<=now())`); err != nil {

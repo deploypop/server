@@ -21,7 +21,7 @@
 | 两个发布进程 | Gateway 与 Publisher 共用小写 DEPLOYPOP_SITE_SUFFIX，包含必要端口，例如 apps.localhost:8443。证书需覆盖其下的应用子域名。测试客户端须能解析这些名称并信任签发机构。 |
 | bin/publisher | 在受信 Swarm 管理端运行，需 Docker CLI 和管理权限。设置 DEPLOYPOP_DATABASE_URL、DEPLOYPOP_CLUSTER（集群 ID）、DEPLOYPOP_RUN_NODE（节点 ID）、DEPLOYPOP_GATEWAY（网关容器名）、DEPLOYPOP_GATEWAY_ADDR（回环地址和端口）、DEPLOYPOP_GATEWAY_CA（CA 文件）、DEPLOYPOP_REGISTRY（与构建端一致的回环仓库地址）。使用单独的 DOCKER_CONFIG，仅提供拉取权限。 |
 
-运行机需能通过相同回环地址访问受控仓库，并由管理员配置和验证默认隔离运行时。实测为 runsc。Publisher 不负责安装运行时或配置网络隧道。应确保网关先就绪，再启动发布器。当前未实现网关重建后的自动网络重连、孤立资源巡检或高可用路由，勿直接用于公网托管。
+运行机需能通过相同回环地址访问受控仓库，并由管理员配置和验证默认隔离运行时。实测为 runsc。Publisher 不负责安装运行时或配置网络隧道。应确保网关先就绪，再启动发布器。按[运行观测说明](runtime.md)配置网关自动重启，重建后由观测器重新连接已绑定的内部网络。当前未实现孤立资源巡检或高可用路由，勿直接用于公网托管。
 
 ## 查版本和回滚
 

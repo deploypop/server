@@ -81,8 +81,60 @@ func testPublisher(t *testing.T, db *Store, s *publish.Service, app, token strin
 		t.Fatal("stale lease")
 	}
 	verify(retry)
+	watch := func() publisher.Watch {
+		t.Helper()
+		rows, err := q.Watches(ctx, "cluster")
+		must(err)
+		if len(rows) != 1 || rows[0].App != app {
+			t.Fatal("missing verified runtime")
+		}
+		return rows[0]
+	}
+	runtime := func(logs bool) publish.Runtime {
+		t.Helper()
+		v, err := s.Runtime(ctx, token, app, logs)
+		must(err)
+		return v
+	}
+	if runtime(false).State != "unknown" {
+		t.Fatal("verification used as fresh observation")
+	}
+	sample := watch()
+	must(q.Record(ctx, sample, publisher.Sample{Reason: "PROCESS_EXIT_42", Lines: []string{"stopped"}}))
+	if q.Record(ctx, sample, publisher.Sample{Healthy: true}) == nil {
+		t.Fatal("out of order observation")
+	}
+	if v := runtime(false); v.State != "unhealthy" || v.Reason != "PROCESS_EXIT_42" || v.Lines != nil || v.LogsAt != nil || v.Incident == nil {
+		t.Fatal("wrong status")
+	}
+	must(q.Record(ctx, watch(), publisher.Sample{Healthy: true, Task: "replacement"}))
+	if v := runtime(true); v.State != "running" || v.Recovered == nil || v.LogsAt == nil || len(v.Lines) != 1 || v.Lines[0] != "stopped" {
+		t.Fatal("missing recovery")
+	}
+	_, err = db.pool.Exec(ctx, "UPDATE services SET observed_at=now()-interval '31 seconds' WHERE id=$1", sample.Service)
+	must(err)
+	if runtime(false).State != "unknown" {
+		t.Fatal("stale observation still shown live")
+	}
+	_, err = db.pool.Exec(ctx, "UPDATE runtime_snapshots SET logs_at=now()-interval '25 hours' WHERE service_id=$1", sample.Service)
+	must(err)
+	if runtime(true).Lines != nil {
+		t.Fatal("expired logs visible")
+	}
+	must(s.Sweep(ctx))
+	var cleared bool
+	must(db.pool.QueryRow(ctx, "SELECT lines IS NULL AND logs_at IS NULL FROM runtime_snapshots WHERE service_id=$1", sample.Service).Scan(&cleared))
+	if !cleared {
+		t.Fatal("expired logs retained")
+	}
+	must(q.Record(ctx, watch(), publisher.Sample{Healthy: true, Lines: []string{"old"}}))
+	sample = watch()
 	second := submit("-4")
 	verify(claim())
+	if q.Record(ctx, sample, publisher.Sample{Reason: "FAILED"}) == nil || runtime(true).Lines != nil {
+		t.Fatal("previous version affected new one")
+	}
+	sample = watch()
 	bad := submit("-5")
 	j := claim()
 	v := target(j)
@@ -92,6 +144,12 @@ func testPublisher(t *testing.T, db *Store, s *publish.Service, app, token strin
 	route(j.Probe, bad.ID)
 	must(q.Trial(ctx, j))
 	route("", bad.ID)
+	if q.Record(ctx, sample, publisher.Sample{Healthy: true}) == nil {
+		t.Fatal("recorded trial as stable")
+	}
+	if rows, e := q.Watches(ctx, "cluster"); e != nil || len(rows) != 0 {
+		t.Fatal("watched trial")
+	}
 	_, err = db.pool.Exec(ctx, "UPDATE deployments SET trial_until=now()-interval '1 second' WHERE release_id=$1", bad.ID)
 	must(err)
 	route("", second.ID)

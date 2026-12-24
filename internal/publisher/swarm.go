@@ -142,8 +142,8 @@ func (s Swarm) Start(ctx context.Context, j Job) (Target, error) {
 			"--label", owner+"="+j.Service, "--label", operation+"="+j.Operation, "--with-registry-auth", "--no-resolve-image",
 			"--constraint", "node.id=="+s.Node, "--network", t.Network, "--replicas", "1",
 			"--limit-cpu", "1", "--limit-memory", "384M", "--limit-pids", "128",
-			"--cap-drop", "ALL", "--user", "1000:1000", "--read-only", "--log-driver", "none",
-			"--restart-condition", "on-failure", "--restart-delay", "3s", "--restart-max-attempts", "2",
+			"--cap-drop", "ALL", "--user", "1000:1000", "--read-only", "--log-driver", "json-file", "--log-opt", "max-size=1m", "--log-opt", "max-file=2",
+			"--restart-condition", "any", "--restart-delay", "5s", "--restart-max-attempts", "5", "--restart-window", "120s",
 			s.Registry+"/apps/"+j.App+"@"+j.Digest)
 		if err = inspect(ctx, "service", name, &v); err != nil {
 			return t, fmt.Errorf("create service: %v", createErr)
@@ -162,13 +162,15 @@ func (s Swarm) Observe(ctx context.Context, j Job, t Target) (Target, error) {
 	if inspect(ctx, "service", t.ID, &v) != nil || !s.validate(j, t, v) {
 		return t, stale
 	}
+	wantIP := t.IP
+	t.IP = ""
 	for _, vip := range v.Endpoint.VirtualIPs {
 		if vip.NetworkID == t.Network {
 			addr, err := netip.ParsePrefix(vip.Addr)
 			if err != nil || !addr.Addr().IsPrivate() || !addr.Addr().Is4() {
 				return t, stale
 			}
-			if t.IP != "" && t.IP != addr.Addr().String() {
+			if wantIP != "" && wantIP != addr.Addr().String() {
 				return t, stale
 			}
 			t.IP = addr.Addr().String()

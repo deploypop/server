@@ -17,6 +17,11 @@ func registerUpload(m *http.ServeMux, s *publish.Service) {
 	})
 	route(m, "GET /v1/apps", 200, func(r *http.Request) (any, error) { return s.List(r.Context(), bearer(r)) })
 	route(m, "GET /v1/apps/{app}", 200, func(r *http.Request) (any, error) { return s.Get(r.Context(), bearer(r), r.PathValue("app")) })
+	for _, name := range []string{"runtime", "logs"} {
+		route(m, "GET /v1/apps/{app}/"+name, 200, func(r *http.Request) (any, error) {
+			return s.Runtime(r.Context(), bearer(r), r.PathValue("app"), name == "logs")
+		})
+	}
 	route(m, "POST /v1/apps/{app}/releases", 201, func(r *http.Request) (any, error) {
 		var in publish.Register
 		if !body(r, &in) {

@@ -32,5 +32,6 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	go p.Monitor(ctx)
 	p.Run(ctx)
 }
