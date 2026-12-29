@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1659" viewBox="0 0 1100 1659" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1774" viewBox="0 0 1100 1774" role="img" aria-labelledby="title desc">
 <title id="title">DeployPop · 应用归属与发布记录</title>
 <desc id="desc">同一工作区里的两个工具各有独立的服务。询价工具的第二版构建失败，第一版仍为已验证版本。运行状态和日志取自已验收版本，重启不会新增发布。询价工具按服务保留 SQLite 和附件。工时工具为静态站。</desc>
-<rect width="1100" height="1659" fill="white"/>
+<rect width="1100" height="1774" fill="white"/>
 <style>
 text {font:21px 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif; fill:#111}
 .heading {font-size:27px;font-weight:700}
@@ -68,4 +68,8 @@ rect.box,path {stroke:#111;stroke-width:2;fill:none}
 <text x="40" y="1579" class="heading">本地验证</text>
 <text x="190" y="1577" class="sub">受邀用户 → 个人工作区 → 最多 11 个应用 ID。静态目录与 Vite 共 10 个，Node.js 共 1 个。</text>
 <text x="190" y="1618" class="sub">有库与无库后端共用名额。同类更新不重复计数，跨类发布和回滚先检查目标名额。</text>
+<path d="M40 1659 H1060"/>
+<text x="40" y="1703" class="heading">平台发布</text>
+<text x="190" y="1701" class="sub">管理员 CLI → 管理机接管 → 独立构建机 → 签名审核 → 还原验证 → 切换与验收</text>
+<text x="190" y="1740" class="sub">三机接管与升级已验证，回退经隔离验证。仓库认证留在构建机，运行机只读核对。</text>
 </svg>
