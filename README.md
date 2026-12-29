@@ -4,7 +4,7 @@
 
 This is the Go backend for DeployPop. It authorizes uploads, queues isolated builds and verifies a new release at the app’s existing URL.
 
-**Want to publish a web app?** Start with the [CLI quickstart](https://github.com/deploypop/cli#quickstart). Verify your email to register for free on the hosted service. Each account can publish 10 static sites and one Node.js app with an optional database. Anyone can visit a deployed app.
+**Want to publish a web app?** Start with the [CLI quickstart](https://github.com/deploypop/cli#quickstart). Verify your email to register for free on the hosted service. Each account can publish 10 static sites and one backend app (Node.js or Go). Only Node.js supports managed databases. For Go projects with external modules, [check the builder’s dependency settings](docs/build.md#go-modules) before uploading. Anyone can visit a deployed app.
 
 ## Local development
 

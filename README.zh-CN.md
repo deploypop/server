@@ -6,7 +6,7 @@ DeployPop 的 Go 服务端负责校验工作区权限、接收源码、调度隔
 
 **想发布自己的应用？** 直接看 [CLI 上手指南](https://github.com/deploypop/cli/blob/main/docs/README.zh-CN.md)。首次验证邮箱即可免费注册，应用公开访问。托管服务与仓库源码的版本可能不同。
 
-[每个账号的免费名额](docs/architecture.md#托管账号的应用限额)包括 10 个静态网页（含 Vite）和 1 个可带数据库的 Node.js 应用。
+[每个账号的免费名额](docs/architecture.md#托管账号的应用限额)包括 10 个静态网页（含 Vite）和 1 个后端应用（Node.js 或 Go）。只有 Node.js 可绑定托管数据库。使用 Gin 等外部模块前，请核对[构建器的依赖来源](docs/build.md#go-modules)。
 
 ## 本地启动
 
