@@ -99,3 +99,102 @@ func invitationTests(t *testing.T, db *Store) {
 	start(email, auth.ErrLimited)
 	used(3)
 }
+
+func TestSignupLifecycle(t *testing.T) {
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	admin, err := Open(ctx, testDSN(t))
+	must(err)
+	defer admin.Close()
+	_, err = admin.pool.Exec(ctx, "CREATE DATABASE signup_lifecycle")
+	must(err)
+	db, err := Open(ctx, strings.Replace(testDSN(t), "/postgres?", "/signup_lifecycle?", 1))
+	must(err)
+	defer db.Close()
+	_, err = db.Migrate(ctx)
+	must(err)
+	box := &testInbox{}
+	key := [32]byte{8}
+	closed, err := auth.NewInvited(db, key, box, 10, "", nil)
+	must(err)
+	open, err := auth.NewSignup(db, key, box, 10, "", nil)
+	must(err)
+	hash := sha256.Sum256(make([]byte, 32))
+	request := auth.Start{Email: "author@example.test", RequestHash: hex.EncodeToString(hash[:])}
+	begin := func(service *auth.Service) auth.Verify {
+		t.Helper()
+		c, err := service.Start(ctx, request, "signup")
+		must(err)
+		return auth.Verify{ID: c.ID, Proof: strings.Repeat("0", 64), Code: box.code, Device: "browser"}
+	}
+	deny := func(err error) {
+		t.Helper()
+		if !errors.Is(err, auth.ErrDenied) {
+			t.Fatal("access was not denied", err)
+		}
+	}
+	_, err = closed.Start(ctx, request, "signup")
+	deny(err)
+	first := begin(open)
+	second := begin(open)
+	invalid := first
+	invalid.Code = "12345678"
+	if invalid.Code == first.Code {
+		invalid.Code = "00000000"
+	}
+	_, err = open.Login(ctx, invalid, "signup")
+	deny(err)
+	var n int
+	must(db.pool.QueryRow(ctx, "select (select count(*) from users)+(select count(*) from login_invitations)").Scan(&n))
+	if n != 0 {
+		t.Fatal("registered before verification")
+	}
+	ch := make(chan auth.Login, 2)
+	for _, v := range []auth.Verify{first, second} {
+		go func() {
+			a, e := open.Login(ctx, v, "signup")
+			if e != nil {
+				t.Error(e)
+			}
+			ch <- a
+		}()
+	}
+	a, b := <-ch, <-ch
+	if a.Token == "" || a.Token == b.Token || a.WorkspaceID != b.WorkspaceID || a.UserID != b.UserID || a.AppQuota == nil {
+		t.Fatal("invalid first login")
+	}
+	_, err = closed.Me(ctx, a.Token)
+	must(err)
+	old, err := closed.Login(ctx, begin(closed), "signup")
+	must(err)
+	if old.WorkspaceID != a.WorkspaceID {
+		t.Fatal("registration switch changed workspace")
+	}
+	must(db.pool.QueryRow(ctx, "select reserved from login_mail_usage").Scan(&n))
+	if n != 3 {
+		t.Fatal("mail budget bypass", n)
+	}
+	_, err = db.pool.Exec(ctx, "update users set status='disabled' where id=$1", a.UserID)
+	must(err)
+	_, err = open.Me(ctx, a.Token)
+	deny(err)
+	_, err = open.Login(ctx, begin(open), "signup")
+	deny(err)
+	request.Email = "blocked@example.test"
+	challenge := begin(open)
+	_, err = auth.Invite(ctx, db, "revoke", request.Email)
+	must(err)
+	_, err = open.Login(ctx, challenge, "signup")
+	deny(err)
+	_, err = auth.Invite(ctx, db, "grant", request.Email)
+	must(err)
+	_, err = open.Login(ctx, challenge, "signup")
+	deny(err)
+	_, err = open.Login(ctx, begin(open), "signup")
+	must(err)
+}

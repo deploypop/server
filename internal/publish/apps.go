@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/deploypop/server/internal/appquota"
 	"github.com/deploypop/server/internal/auth"
+	"github.com/deploypop/server/internal/build"
+	"github.com/deploypop/server/internal/gateway"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -32,15 +35,23 @@ var (
 )
 
 type Service struct {
+	Domains          *DomainConfig
 	sessions         *auth.Service
 	db               auth.DB
 	root             string
+	mirror           string
+	sourceIDs        map[string]os.FileInfo
 	slots            chan struct{}
 	WorkerEnabled    bool
 	PublisherEnabled bool
 }
 
 type App struct {
+	Generation    int64  `json:"generation"`
+	Availability  string `json:"availability"`
+	Persistent    bool   `json:"has_data"`
+	TodayViews    int64  `json:"today_views"`
+	Subdomain     string `json:"subdomain,omitempty"`
 	ImportBlocked bool   `json:"migration_blocked,omitempty"`
 	AttachmentDir string `json:"attachment_dir,omitempty"`
 	Engine        string `json:"database_engine,omitempty"`
@@ -54,7 +65,9 @@ type App struct {
 	Verified      string `json:"verified_release_id,omitempty"`
 }
 type Create struct {
-	Name string `json:"name"`
+	Runtime   string `json:"runtime,omitempty"`
+	Subdomain string `json:"subdomain,omitempty"`
+	Name      string `json:"name"`
 }
 type Register struct {
 	Migration string `json:"migration_sha256,omitempty"`
@@ -99,17 +112,21 @@ func fingerprint(v any) []byte {
 }
 
 func (s *Service) Create(ctx context.Context, token, key string, in Create) (App, error) {
+	if _, ok := build.PluginFor(in.Runtime); in.Runtime != "" && !ok {
+		return App{}, auth.ErrInvalid
+	}
 	in.Name = strings.TrimSpace(in.Name)
-	if !validKey.MatchString(key) || in.Name == "" || utf8.RuneCountInString(in.Name) > 128 || strings.IndexFunc(in.Name, unicode.IsControl) >= 0 {
+	if (in.Subdomain != "" && !gateway.ValidLabel(in.Subdomain)) || !validKey.MatchString(key) || in.Name == "" || utf8.RuneCountInString(in.Name) > 128 || strings.IndexFunc(in.Name, unicode.IsControl) >= 0 {
 		return App{}, auth.ErrInvalid
 	}
 	var out App
 	err := s.sessions.WithIdentity(ctx, token, func(tx pgx.Tx, me auth.Identity) error {
 		var id string
 		hash := fingerprint(in)
-		err := tx.QueryRow(ctx, `INSERT INTO apps(workspace_id,created_by,name,create_key,request_hash)
-    VALUES($1,$2,$3,$4,$5) ON CONFLICT (workspace_id,created_by,create_key) DO NOTHING RETURNING id::text`,
-			me.WorkspaceID, me.UserID, in.Name, key, hash).Scan(&id)
+		err := tx.QueryRow(ctx, `INSERT INTO apps(workspace_id,created_by,name,create_key,request_hash,subdomain)
+    VALUES($1,$2,$3,$4,$5,nullif($6,'')) ON CONFLICT (workspace_id,created_by,create_key) DO NOTHING RETURNING id::text`,
+			me.WorkspaceID, me.UserID, in.Name, key, hash, in.Subdomain).Scan(&id)
+		err = labelConflict(err)
 		if errors.Is(err, pgx.ErrNoRows) {
 			var prev []byte
 			err = tx.QueryRow(ctx, `SELECT id::text,request_hash FROM apps WHERE workspace_id=$1 AND created_by=$2 AND create_key=$3 AND status='active'`, me.WorkspaceID, me.UserID, key).Scan(&id, &prev)
@@ -123,8 +140,8 @@ func (s *Service) Create(ctx context.Context, token, key string, in Create) (App
 				return ErrConflict
 			}
 		} else if err == nil {
-			if s.sessions.RequiresInvitation(me.Email) {
-				if err := appquota.Check(ctx, tx, me.WorkspaceID, id, ""); err != nil {
+			if s.sessions.HostedCreator(me.Email) {
+				if err := appquota.Check(ctx, tx, me.WorkspaceID, id, in.Runtime); err != nil {
 					return err
 				}
 			}
@@ -140,10 +157,19 @@ func (s *Service) Create(ctx context.Context, token, key string, in Create) (App
 	return out, err
 }
 
-const appQuery = `SELECT EXISTS(SELECT FROM service_imports i JOIN releases ri ON ri.id=i.release_id WHERE i.service_id=s.id AND i.ready_at IS NULL AND ri.status='failed'),
+const appQuery = `SELECT s.generation, CASE
+ WHEN s.verified_release_id IS NULL THEN 'unpublished'
+ WHEN s.desired_state<>'sleeping' THEN 'online'
+ WHEN change.state IN ('queued','leased') THEN CASE change.kind WHEN 'sleep' THEN 'pausing' ELSE 'resuming' END
+ WHEN change.state='failed' THEN CASE change.kind WHEN 'sleep' THEN 'pause_failed' ELSE 'resume_failed' END
+ ELSE 'offline' END, (EXISTS(SELECT FROM service_storage WHERE service_id=s.id)
+ OR EXISTS(SELECT FROM service_databases WHERE service_id=s.id)
+ OR EXISTS(SELECT FROM service_imports WHERE service_id=s.id)),coalesce(t.views,0),coalesce(a.subdomain,''),EXISTS(SELECT FROM service_imports i JOIN releases ri ON ri.id=i.release_id WHERE i.service_id=s.id AND i.ready_at IS NULL AND ri.status='failed'),
  coalesce((SELECT attachment_dir FROM service_imports WHERE service_id=s.id AND ready_at IS NOT NULL),''),
  coalesce((SELECT engine FROM service_databases WHERE service_id=s.id),''),coalesce((SELECT sqlite_file FROM service_storage WHERE service_id=s.id),''),coalesce((SELECT id::text FROM releases WHERE service_id=s.id AND runtime IS NOT NULL ORDER BY ordinal DESC LIMIT 1),''),a.id::text,a.name,s.hostname,coalesce(r.id::text,''),coalesce(r.status,''),coalesce(s.verified_release_id::text,'')
  FROM apps a JOIN services s ON s.app_id=a.id
+ LEFT JOIN jobs change ON change.service_id=s.id AND change.dedupe_key='availability:'||s.generation::text AND change.kind IN ('sleep','wake')
+ LEFT JOIN app_traffic t ON t.app_id=a.id AND t.day=(now() AT TIME ZONE 'Asia/Hong_Kong')::date
  LEFT JOIN releases r ON r.service_id=s.id AND r.status IN ('uploading','queued','building','built','deploying','verifying')
  WHERE a.workspace_id=$1 AND a.status='active'`
 
@@ -152,7 +178,7 @@ func app(ctx context.Context, tx pgx.Tx, me auth.Identity, id string) (App, erro
 	if !validID.MatchString(id) {
 		return out, auth.ErrNotFound
 	}
-	err := tx.QueryRow(ctx, appQuery+" AND a.id=$2", me.WorkspaceID, id).Scan(&out.ImportBlocked, &out.AttachmentDir, &out.Engine, &out.SQLite, &out.Latest, &out.ID, &out.Name, &out.Hostname, &out.Active, &out.ActiveStatus, &out.Verified)
+	err := tx.QueryRow(ctx, appQuery+" AND a.id=$2", me.WorkspaceID, id).Scan(&out.Generation, &out.Availability, &out.Persistent, &out.TodayViews, &out.Subdomain, &out.ImportBlocked, &out.AttachmentDir, &out.Engine, &out.SQLite, &out.Latest, &out.ID, &out.Name, &out.Hostname, &out.Active, &out.ActiveStatus, &out.Verified)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = auth.ErrNotFound
 	}
@@ -229,15 +255,17 @@ func (s *Service) Register(ctx context.Context, token, appID, key string, in Reg
 	if in.Bytes > MaxZIP {
 		return Release{}, ErrLarge
 	}
-	if in.Engine != "" && (in.Runtime != "node" || in.SQLite != "" || (in.Engine != "mysql" && in.Engine != "postgresql")) {
-		return Release{}, auth.ErrInvalid
-	}
-	if in.SQLite != "" && (in.Runtime != "node" || !sqliteFile.MatchString(in.SQLite)) {
-		return Release{}, auth.ErrInvalid
-	}
-	if in.Runtime != "static" && in.Runtime != "vite" && in.Runtime != "node" {
+	plugin, ok := build.PluginFor(in.Runtime)
+	if !ok {
 		return Release{}, ErrContent
 	}
+	if in.Engine != "" && (!plugin.Storage || in.SQLite != "" || (in.Engine != "mysql" && in.Engine != "postgresql")) {
+		return Release{}, auth.ErrInvalid
+	}
+	if in.SQLite != "" && (!plugin.Storage || !sqliteFile.MatchString(in.SQLite)) {
+		return Release{}, auth.ErrInvalid
+	}
+
 	var out Release
 	err := s.sessions.WithIdentity(ctx, token, func(tx pgx.Tx, me auth.Identity) error {
 		var service, id string
@@ -263,7 +291,8 @@ func (s *Service) Register(ctx context.Context, token, appID, key string, in Reg
 			return err
 		}
 		var mismatch bool
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM service_storage WHERE service_id=$1 AND sqlite_file<>$2)
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM services WHERE id=$1 AND desired_state='sleeping')
+ OR EXISTS(SELECT FROM service_storage WHERE service_id=$1 AND sqlite_file<>$2)
  OR EXISTS(SELECT FROM service_databases WHERE service_id=$1 AND engine<>$3)
  OR EXISTS(SELECT FROM service_imports WHERE service_id=$1 AND ready_at IS NULL)
  OR ($4<>'' AND (EXISTS(SELECT FROM services WHERE id=$1 AND (generation<>0 OR verified_release_id IS NOT NULL))
@@ -274,7 +303,7 @@ func (s *Service) Register(ctx context.Context, token, appID, key string, in Reg
 		if mismatch {
 			return ErrConflict
 		}
-		if s.sessions.RequiresInvitation(me.Email) {
+		if s.sessions.HostedCreator(me.Email) {
 			if err = appquota.Check(ctx, tx, me.WorkspaceID, appID, in.Runtime); err != nil {
 				return err
 			}
@@ -294,9 +323,9 @@ func (s *Service) Register(ctx context.Context, token, appID, key string, in Reg
 		if pending >= 10 {
 			return auth.ErrLimited
 		}
-		err = tx.QueryRow(ctx, `INSERT INTO releases(workspace_id,service_id,actor_id,session_id,ordinal,request_key,request_hash,runtime,source_digest,source_bytes,policy_version,status,upload_expires_at,sqlite_file,database_engine,migration_sha256)
-   SELECT $1,$2,$3,$4,coalesce(max(ordinal),0)+1,$5,$6,$7,$8,$9,1,'uploading',now()+interval '15 minutes',nullif($10,''),nullif($11,''),nullif($12,'')
-   FROM releases WHERE service_id=$2 RETURNING id::text`, me.WorkspaceID, service, me.UserID, me.SessionID, key, hash, in.Runtime, "sha256:"+in.SHA, in.Bytes, in.SQLite, in.Engine, in.Migration).Scan(&id)
+		err = tx.QueryRow(ctx, `INSERT INTO releases(workspace_id,service_id,actor_id,session_id,ordinal,request_key,request_hash,runtime,source_digest,source_bytes,policy_version,status,upload_expires_at,sqlite_file,database_engine,migration_sha256,workload,plugin_revision)
+   SELECT $1,$2,$3,$4,coalesce(max(ordinal),0)+1,$5,$6,$7,$8,$9,1,'uploading',now()+interval '15 minutes',nullif($10,''),nullif($11,''),nullif($12,''),$13,$14
+   FROM releases WHERE service_id=$2 RETURNING id::text`, me.WorkspaceID, service, me.UserID, me.SessionID, key, hash, in.Runtime, "sha256:"+in.SHA, in.Bytes, in.SQLite, in.Engine, in.Migration, plugin.Kind, plugin.Revision).Scan(&id)
 		if err != nil {
 			return err
 		}

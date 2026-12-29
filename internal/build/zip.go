@@ -26,7 +26,12 @@ func ValidateZIP(f io.ReaderAt, size int64, runtime string) error {
 	files := map[string]bool{}
 	dirs := map[string]bool{}
 	remaining := int64(150 << 20)
-	var manifest, index bool
+	plugin, ok := PluginFor(runtime)
+	if !ok {
+		return ErrContent
+	}
+	exact := map[string]bool{}
+	var target []byte
 	for _, entry := range z.File {
 		name := entry.Name
 		if strings.IndexFunc(name, unicode.IsControl) >= 0 || !utf8.ValidString(name) || strings.ContainsAny(name, "\\:\x00") || strings.HasPrefix(name, "/") ||
@@ -51,25 +56,37 @@ func ValidateZIP(f io.ReaderAt, size int64, runtime string) error {
 			}
 		}
 		files[key] = true
-		if name == "package.json" {
-			manifest = true
-		}
-		if name == "index.html" {
-			index = true
-		}
+		exact[name] = true
 		r, err := entry.Open()
 		if err != nil {
 			return ErrContent
 		}
-		n, err := io.Copy(io.Discard, io.LimitReader(r, remaining+1))
+		var n int64
+		if plugin.Dependencies == "gomod" && name == GoTarget {
+			target, err = io.ReadAll(io.LimitReader(r, 129))
+			n = int64(len(target))
+			if n > 128 {
+				err = ErrContent
+			}
+		} else {
+			n, err = io.Copy(io.Discard, io.LimitReader(r, remaining+1))
+		}
 		r.Close()
 		if err != nil || n > remaining || uint64(n) != entry.UncompressedSize64 {
 			return ErrContent
 		}
 		remaining -= n
 	}
-	if runtime != "static" && !manifest || runtime != "node" && !index {
-		return ErrContent
+	if plugin.Dependencies == "gomod" {
+		entry, err := GoEntry(target, exact[GoTarget])
+		if err != nil || !exact[path.Join(entry, "main.go")] {
+			return ErrContent
+		}
+	}
+	for _, name := range plugin.Requires {
+		if !exact[name] {
+			return ErrContent
+		}
 	}
 	return nil
 }

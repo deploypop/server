@@ -15,6 +15,11 @@ import (
 )
 
 func authentication(db auth.DB, addr string) (*auth.Service, error) {
+	mode := os.Getenv("DEPLOYPOP_SIGNUP")
+	if mode != "" && mode != "open" && mode != "invite" {
+		return nil, errors.New("DEPLOYPOP_SIGNUP must be invite or open")
+	}
+	open := mode == "open"
 	var key [32]byte
 	pilot, allowed := os.Getenv("DEPLOYPOP_PILOT_INBOX"), os.Getenv("DEPLOYPOP_PILOT_EMAIL")
 	sesID, sesKey, template := os.Getenv("DEPLOYPOP_SES_ID"), os.Getenv("DEPLOYPOP_SES_KEY"), os.Getenv("DEPLOYPOP_SES_TEMPLATE")
@@ -38,6 +43,9 @@ func authentication(db auth.DB, addr string) (*auth.Service, error) {
 			return nil, errors.New("dev mail requires loopback and an absolute private directory")
 		}
 		rand.Read(key[:])
+		if open {
+			return auth.NewSignup(db, key, delivery.Inbox(dir), 500, "", nil)
+		}
 		return auth.New(db, key, delivery.Inbox(dir)), nil
 	}
 	raw, err := hex.DecodeString(os.Getenv("DEPLOYPOP_AUTH_KEY"))
@@ -45,7 +53,7 @@ func authentication(db auth.DB, addr string) (*auth.Service, error) {
 		return nil, errors.New("DEPLOYPOP_AUTH_KEY must contain 32 random bytes encoded as hex")
 	}
 	copy(key[:], raw)
-	if pilot != "" && !sesConfigured && capText == "" {
+	if !open && pilot != "" && !sesConfigured && capText == "" {
 		return auth.NewPilot(db, key, delivery.Inbox(pilot), allowed)
 	}
 	var sender auth.Sender
@@ -58,7 +66,7 @@ func authentication(db auth.DB, addr string) (*auth.Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	if sesConfigured || capText != "" || os.Getenv("DEPLOYPOP_PUBLIC_API_HOST") != "" {
+	if open || sesConfigured || capText != "" || os.Getenv("DEPLOYPOP_PUBLIC_API_HOST") != "" {
 		limit, err := strconv.Atoi(capText)
 		if err != nil || limit <= 0 {
 			return nil, errors.New("positive cumulative mail limit required")
@@ -69,6 +77,9 @@ func authentication(db auth.DB, addr string) (*auth.Service, error) {
 				return nil, errors.New("local operator requires a reserved address")
 			}
 			local = delivery.Inbox(pilot)
+		}
+		if open {
+			return auth.NewSignup(db, key, sender, limit, allowed, local)
 		}
 		return auth.NewInvited(db, key, sender, limit, allowed, local)
 	}

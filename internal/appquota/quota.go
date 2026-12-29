@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/deploypop/server/internal/build"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -34,8 +35,8 @@ type Usage struct {
 // resources behind. Both an existing binding and a pending release count once.
 const usageSQL = `WITH occupancy AS (
  SELECT a.id,
-    (live.runtime IN ('static','vite') OR pending.runtime IN ('static','vite')) AS has_static,
-    (live.runtime='node' OR pending.runtime='node' OR b.service_id IS NOT NULL
+    (live.workload='static' OR pending.workload='static') AS has_static,
+    (live.workload='web' OR pending.workload='web' OR b.service_id IS NOT NULL
         OR d.service_id IS NOT NULL OR i.service_id IS NOT NULL) AS has_backend
  FROM apps a
  LEFT JOIN services s ON s.app_id=a.id
@@ -45,7 +46,7 @@ const usageSQL = `WITH occupancy AS (
  LEFT JOIN service_storage b ON b.service_id=s.id
  LEFT JOIN service_databases d ON d.service_id=s.id
  LEFT JOIN service_imports i ON i.service_id=s.id
- WHERE a.workspace_id=$1 AND a.status<>'deleted'
+ WHERE a.workspace_id=$1 AND a.status NOT IN ('deleting','deleted')
 )
 SELECT count(*),count(*) FILTER (WHERE has_static),count(*) FILTER (WHERE has_backend),
    count(*) FILTER (WHERE has_static AND id::text=$2)>0,
@@ -64,27 +65,37 @@ func Current(ctx context.Context, tx pgx.Tx, workspace string) (*Usage, error) {
 	return u, err
 }
 
+// Lock serializes changes to a workspace's occupied slots, including deletion.
+func Lock(ctx context.Context, tx pgx.Tx, workspace string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,75))", workspace)
+	return err
+}
+
 // Check runs in the transaction writing the app or release. Take the lock in
 // a separate statement so a waiter sees the prior commit at READ COMMITTED.
 // An empty runtime denotes a newly inserted, still untyped application ID.
 func Check(ctx context.Context, tx pgx.Tx, workspace, app, runtime string) error {
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,75))", workspace); err != nil {
+	if err := Lock(ctx, tx, workspace); err != nil {
 		return err
 	}
 	u, static, backend, err := read(ctx, tx, workspace, app)
 	if err != nil {
 		return err
 	}
-	switch runtime {
+	if u.Apps > appLimit && (runtime == "" || (!static && !backend)) {
+		return ErrApps
+	}
+	plugin, _ := build.PluginFor(runtime)
+	if runtime != "" && plugin.Kind == "" {
+		return errors.New("unknown plugin")
+	}
+	switch plugin.Kind {
 	case "":
-		if u.Apps > appLimit {
-			return ErrApps
-		}
-	case "static", "vite":
+	case "static":
 		if !static && u.Static >= staticLimit {
 			return ErrStatic
 		}
-	case "node":
+	case "web":
 		if !backend && u.Backend >= backendLimit {
 			return ErrBackend
 		}

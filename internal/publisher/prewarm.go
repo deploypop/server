@@ -20,7 +20,7 @@ func (q Queue) WarmTarget(ctx context.Context, app string) (t WarmTarget, err er
  JOIN releases r ON r.id=s.verified_release_id AND r.service_id=s.id
  JOIN deployments d ON d.release_id=r.id AND d.service_id=s.id
  WHERE a.id=$1 AND a.status='active' AND w.status='active' AND s.desired_state='running'
- AND r.runtime IN ('static','vite') AND r.status='verified' AND d.state='verified'
+ AND r.workload='static' AND r.status='verified' AND d.state='verified'
  AND d.retired_at IS NULL AND d.desired_digest=r.image_digest
  AND split_part(d.evidence->>'asset_versions',',',1)=r.id::text
  AND NOT EXISTS (SELECT FROM deployments x WHERE x.service_id=s.id

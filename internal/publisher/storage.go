@@ -6,6 +6,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -179,7 +180,7 @@ func (s Swarm) scale(ctx context.Context, j Job, id string, up bool) (int64, err
 	}
 	desired, arg := 0, "0"
 	if up {
-		desired, arg = 1, "1"
+		desired, arg = j.copies(), strconv.Itoa(j.copies())
 	}
 	if v.Spec.Mode.Replicated.Replicas != desired {
 		if _, err := docker(ctx, "service", "scale", "--detach=true", id+"="+arg); err != nil {
@@ -267,8 +268,8 @@ func (s Swarm) candidate(ctx context.Context, j Job) (string, error) {
 
 // If an update fails, quiesce its writer before allowing the verified service
 // to restart. Do not undo a verification whose commit acknowledgement was lost.
-func (p *Publisher) resume(j Job) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 28*time.Second)
+func (p *Publisher) resume(parent context.Context, j Job) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 28*time.Second)
 	defer cancel()
 	q, s := p.Queue, p.Swarm
 	var prior Job

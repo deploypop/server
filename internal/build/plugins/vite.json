@@ -1,0 +1,5 @@
+{
+  "id": "vite", "version": 1, "kind": "static", "requires": ["package.json", "index.html"],
+  "builder": "node", "dependencies": "npm", "runtimeImage": "node",
+  "entry": "index.html", "start": ["node", "/serve.cjs"]
+}

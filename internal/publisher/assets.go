@@ -13,7 +13,7 @@ import (
 // verified history. Failed and concurrent candidates cannot grant read access.
 func (q Queue) PlanAssets(ctx context.Context, j *Job) error {
 	return q.guard(ctx, *j, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT CASE WHEN r.runtime IN ('static','vite')
+		return tx.QueryRow(ctx, `SELECT CASE WHEN r.workload='static'
  AND (r.restore_from IS NULL OR EXISTS (
  SELECT 1 FROM deployments d WHERE d.service_id=r.service_id AND d.release_id=r.restore_from
  AND d.state='verified' AND coalesce(d.evidence->>'asset_versions','')<>'' ))

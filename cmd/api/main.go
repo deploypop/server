@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
+	"github.com/deploypop/server/internal/platform"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -21,6 +24,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "platform-plan" {
+		if platform.Plan(os.Stdin, os.Stdout) != nil {
+			os.Exit(1)
+		}
+		return
+	}
+
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	if err := run(); err != nil {
 		slog.Error("api stopped", "error", err)
@@ -44,6 +54,13 @@ func run() error {
 		return err
 	}
 	defer db.Close()
+	// Keep routing and health independent of blocked worker/upload transactions.
+	// This pool still queries the current primary; it never serves cached routes.
+	reads, err := postgres.Open(ctx, dsn)
+	if err != nil {
+		return err
+	}
+	defer reads.Close()
 	apiHost := os.Getenv("DEPLOYPOP_PUBLIC_API_HOST")
 	if apiHost != "" && (!build.Local(addr) || os.Getenv("DEPLOYPOP_AGENT_ADDR") == "" || os.Getenv("DEPLOYPOP_ROUTE_SOCKET") == "" || os.Getenv("DEPLOYPOP_DEV_MAIL_DIR") != "") {
 		return errors.New("public edge requires loopback API, private worker, route socket and persistent authentication")
@@ -57,6 +74,20 @@ func run() error {
 		uploads, err = publish.New(db, service, dir)
 		if err != nil {
 			return err
+		}
+		if mirror := os.Getenv("DEPLOYPOP_SOURCE_MIRROR"); mirror != "" {
+			if err = uploads.WithSourceMirror(mirror); err != nil {
+				return err
+			}
+		}
+		if ip := os.Getenv("DEPLOYPOP_DOMAIN_IPV4"); ip != "" {
+			addr, e := netip.ParseAddr(ip)
+			suffix := os.Getenv("DEPLOYPOP_SITE_SUFFIX")
+			if e != nil || !addr.Is4() || !addr.IsGlobalUnicast() || addr.IsPrivate() || apiHost == "" || suffix == "" {
+				return errors.New("invalid custom domain ingress")
+			}
+			uploads.Domains = &publish.DomainConfig{IP: addr, Suffix: suffix, API: apiHost, DNS: &net.Resolver{PreferGo: true, StrictErrors: true}}
+			go uploads.MaintainDomains(ctx)
 		}
 		go uploads.Maintain(ctx)
 	} else {
@@ -77,7 +108,20 @@ func run() error {
 			return err
 		}
 		uploads.PublisherEnabled = true
-		router := &http.Server{Handler: uploads.Routes(), ReadTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second, IdleTimeout: 30 * time.Second}
+		handler := uploads.RoutesWithDB(reads)
+		if file := os.Getenv("DEPLOYPOP_ROUTE_SEED"); file != "" {
+			info, e := os.Lstat(file)
+			if e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+				return errors.New("private route signing key required")
+			}
+			seed, e := os.ReadFile(file)
+			suffix := os.Getenv("DEPLOYPOP_SITE_SUFFIX")
+			if e != nil || len(seed) != ed25519.SeedSize || !hostname.MatchString(suffix) {
+				return errors.New("invalid route signer settings")
+			}
+			handler = uploads.SignedRoutes(reads, suffix, ed25519.NewKeyFromSeed(seed))
+		}
+		router := &http.Server{Handler: handler, ReadTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second, IdleTimeout: 30 * time.Second}
 		defer router.Close()
 		go func() { done <- router.Serve(ln) }()
 	}
@@ -109,7 +153,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: httpapi.Handler(db, service, uploads), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+	srv := &http.Server{Handler: httpapi.Handler(reads, service, uploads), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 
 	go func() { done <- srv.Serve(ln) }()
 	slog.Info("api listening", "address", ln.Addr().String())

@@ -83,6 +83,11 @@ func (j Job) ensureSecret(ctx context.Context, kind string) (string, error) {
 		}
 		child, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
+		unlock, lockErr := commandLock(ctx)
+		if lockErr != nil {
+			return "", lockErr
+		}
+		defer unlock()
 		cmd := exec.CommandContext(child, "docker", "secret", "create", "--label", owner+"="+j.Service, "--label", "io.deploypop.binding="+j.Database, name, "-")
 		cmd.Stdin = strings.NewReader(hex.EncodeToString(b[:]))
 		if cmd.Run() != nil || inspect(ctx, "secret", name, &info) != nil {

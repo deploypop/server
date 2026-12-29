@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -160,7 +161,7 @@ func (a Agent) dependencies(ctx context.Context, src, deps string, res *build.Re
 		if !ok || !strings.HasPrefix(name, "node_modules/") || !filepath.IsLocal(name) || filepath.Clean(name) != name {
 			return failure
 		}
-		if p["optional"] == true && (!supports(p["os"], "linux") || !supports(p["cpu"], "x64") || !supports(p["libc"], "musl")) {
+		if p["optional"] == true && (!supports(p["os"], "linux") || !supports(p["cpu"], npmCPU()) || !supports(p["libc"], "musl")) {
 			continue
 		}
 		url, _ := p["resolved"].(string)
@@ -245,4 +246,12 @@ func trimPool(pool string, budget int64) error {
 		}
 	}
 	return nil
+}
+
+// The sandbox uses the builder host architecture, including native npm tools.
+func npmCPU() string {
+	if runtime.GOARCH == "amd64" {
+		return "x64"
+	}
+	return runtime.GOARCH
 }

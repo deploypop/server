@@ -118,7 +118,14 @@ func (s *Service) Upload(ctx context.Context, token, id string, size int64, body
 			return e
 		})
 	}()
-	if err = s.save(c, body); err != nil {
+	if !s.current(s.root) {
+		err = ErrConflict
+		return Release{}, err
+	}
+	if err = s.save(c, body); err == nil {
+		err = s.replicate(c)
+	}
+	if err != nil {
 		return Release{}, err
 	}
 	// A lost commit acknowledgement is ambiguous. The sweeper checks database

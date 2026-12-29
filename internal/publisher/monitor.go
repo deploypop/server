@@ -42,9 +42,13 @@ func (p *Publisher) monitorRound(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	started, err := docker(ctx, "inspect", "--type", "container", "--format", "{{if .State.Running}}{{.State.StartedAt}}{{end}}", s.Gateway)
-	if err != nil {
-		started = ""
+	started := ""
+	for _, edge := range s.edges() {
+		value, e := edge.run(ctx, docker, "inspect", "--type", "container", "--format", "{{if .State.Running}}{{.State.StartedAt}}{{end}}", edge.Container)
+		if e == nil && value != "" {
+			started = value
+			break
+		}
 	}
 	var group sync.WaitGroup
 	slots := make(chan struct{}, 4)

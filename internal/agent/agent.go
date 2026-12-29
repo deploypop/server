@@ -16,14 +16,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/deploypop/server/internal/build"
 )
 
 type Agent struct {
-	Config                  build.Config
-	Address, Root, AssetApp string
+	Config                           build.Config
+	Address, Root, AssetApp, GoProxy string
 }
 
 var uuid = regexp.MustCompile("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
@@ -34,6 +35,9 @@ func (a Agent) call(ctx context.Context, path string, in build.Result, limit int
 	req, err := http.NewRequestWithContext(ctx, "POST", "http://"+a.Address+"/"+path, bytes.NewReader(data))
 	if err != nil {
 		return nil, err
+	}
+	if path == "claim" {
+		req.Header.Set("X-Deploypop-Plugins", strings.Join(build.Revisions(), ","))
 	}
 	req.Header.Set("Authorization", "Bearer "+a.Config.Token)
 	res, err := build.Client.Do(req)
@@ -121,6 +125,14 @@ func (a Agent) work(parent context.Context, t build.Task) {
 }
 
 func (a Agent) execute(ctx context.Context, t build.Task, result *build.Result) string {
+	b, err := a.call(ctx, "source", build.Result{Lease: t.Lease}, 25<<20)
+	if err != nil {
+		return "SOURCE_INVALID"
+	}
+	return a.buildSource(ctx, t, result, b)
+}
+
+func (a Agent) buildSource(ctx context.Context, t build.Task, result *build.Result, b []byte) string {
 	dir, err := os.MkdirTemp(a.Root, "task-")
 	if err != nil {
 		return "BUILD_FAILED"
@@ -131,11 +143,19 @@ func (a Agent) execute(ctx context.Context, t build.Task, result *build.Result) 
 	if os.Mkdir(src, 0755) != nil || os.Mkdir(deps, 0755) != nil {
 		return "BUILD_FAILED"
 	}
-	b, err := a.call(ctx, "source", build.Result{Lease: t.Lease}, 25<<20)
-	if err != nil || unpack(b, t, src) != nil {
+	if unpack(b, t, src) != nil {
 		return "SOURCE_INVALID"
 	}
-	if t.Runtime != "static" {
+	plugin, ok := build.PluginFor(t.Runtime)
+	if !ok {
+		return "SOURCE_INVALID"
+	}
+	if plugin.Dependencies == "gomod" {
+		if err := a.goDependencies(ctx, src, deps, result); err != nil {
+			return "DEPENDENCY_FAILED"
+		}
+	}
+	if plugin.Dependencies == "npm" {
 		if err := a.dependencies(ctx, src, deps, result); err != nil {
 			return "DEPENDENCY_FAILED"
 		}

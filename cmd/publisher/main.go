@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/deploypop/server/internal/platform"
 	"log"
 	"os"
 	"os/signal"
@@ -13,6 +14,18 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "platform-dispatch" {
+		if platform.Dispatch(os.Stdin, os.Stdout) != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	release, err := platform.Fence("publisher")
+	if err != nil {
+		log.Fatal("writer fenced")
+	}
+	defer release()
+
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	dsn, err := config.DatabaseURL()
@@ -32,6 +45,14 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if file := os.Getenv("DEPLOYPOP_FLEET_CONFIG"); file != "" {
+		if p.ServeFleet(ctx, file) != nil {
+			log.Fatal("management unavailable or fenced")
+		}
+		return
+	}
 	go p.Monitor(ctx)
+	go p.CleanDeleted(ctx)
+	go p.ManageAvailability(ctx)
 	p.Run(ctx)
 }

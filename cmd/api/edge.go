@@ -29,7 +29,7 @@ func edgePolicy(worker http.Handler, api, suffix string, lookup gateway.Lookup) 
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
-			if id, ok := gateway.AppID(names[0], suffix); ok {
+			if id, ok := gateway.RouteKey(names[0], suffix); ok {
 				if _, err := lookup(r.Context(), id, ""); err == nil {
 					w.WriteHeader(http.StatusNoContent)
 					return

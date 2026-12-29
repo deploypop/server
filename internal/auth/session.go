@@ -96,7 +96,7 @@ func (s *Service) authorized(ctx context.Context, token string, run func(pgx.Tx,
 		if !hmac.Equal(hash, digest(secret)) {
 			return ErrDenied
 		}
-		if s.RequiresInvitation(me.Email) {
+		if s.HostedCreator(me.Email) {
 			var active bool
 			if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM login_invitations WHERE email_key=$1 AND revoked_at IS NULL)", me.Email).Scan(&active); err != nil {
 				return err
@@ -116,7 +116,7 @@ func (s *Service) Me(ctx context.Context, token string) (Identity, error) {
 	var out Identity
 	err := s.authorized(ctx, token, func(tx pgx.Tx, me Identity, _ bool) error {
 		out = me
-		if !s.RequiresInvitation(me.Email) {
+		if !s.HostedCreator(me.Email) {
 			return nil
 		}
 		var err error

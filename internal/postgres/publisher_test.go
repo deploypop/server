@@ -3,10 +3,12 @@
 package postgres
 
 import (
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/deploypop/server/internal/gateway"
 	"github.com/deploypop/server/internal/publish"
@@ -31,7 +33,41 @@ func testPublisher(t *testing.T, db *Store, s *publish.Service, app, token strin
 		}
 		return j
 	}
+	pub, priv, err := ed25519.GenerateKey(nil)
+	must(err)
+	cache, err := gateway.OpenCache("apps.example.com", t.TempDir()+"/table", pub)
+	must(err)
+	checkedRestore := false
 	route := func(probe, want string) {
+		if probe == "" {
+			table, e := s.TableAfter(ctx, db, "apps.example.com", cache.Checkpoint())
+			must(e)
+			data, e := table.Signed(priv)
+			must(e)
+			must(cache.Install(data, time.Now()))
+			if !checkedRestore && want != "" {
+				// Simulate a restored database that is missing the committed route
+				// checkpoint. Even a high counter must not authorize this branch.
+				var original int64
+				must(db.pool.QueryRow(ctx, "SELECT revision FROM route_revision").Scan(&original))
+				_, e = db.pool.Exec(ctx, "UPDATE route_revision SET revision=revision+10000")
+				must(e)
+				_, e = s.TableAfter(ctx, db, "apps.example.com", "aaaaaaaa-1111-2222-3333-444444444444")
+				if e == nil {
+					t.Fatal("unknown route ancestry accepted")
+				}
+				var after int64
+				must(db.pool.QueryRow(ctx, "SELECT revision FROM route_revision").Scan(&after))
+				if after != original+10000 {
+					t.Fatal("rejected update advanced counter")
+				}
+				checkedRestore = true
+			}
+			dest, e := cache.Lookup(nil)(ctx, app, "")
+			if dest.Release != want || (e == nil) != (want != "") {
+				t.Fatal("snapshot disagreed with live route", dest.Release, want, e)
+			}
+		}
 		t.Helper()
 		r := httptest.NewRequest("GET", "/"+app, nil)
 		r.Header.Set(gateway.Probe, probe)
@@ -85,6 +121,25 @@ func testPublisher(t *testing.T, db *Store, s *publish.Service, app, token strin
 		t.Fatal("unexpected initial asset history", retry.AssetVersions)
 	}
 	verify(retry)
+	for range 2 {
+		bound, err := s.Claim(ctx, token, app, publish.Subdomain{Label: "quote-sheet"})
+		must(err)
+		if bound.Subdomain != "quote-sheet" {
+			t.Fatal("claim not bound")
+		}
+	}
+	if _, err := s.Claim(ctx, token, app, publish.Subdomain{Label: "other-sheet"}); !errors.Is(err, publish.ErrConflict) {
+		t.Fatal("reassigned a bound origin")
+	}
+	route("", first.ID)
+	w := httptest.NewRecorder()
+	s.Routes().ServeHTTP(w, httptest.NewRequest("GET", "/quote-sheet", nil))
+	var named gateway.Route
+	must(json.Unmarshal(w.Body.Bytes(), &named))
+	if w.Code != 200 || named.Release != first.ID || named.App != app {
+		t.Fatal("alias release mismatch")
+	}
+	testTraffic(t, db, s, token, app, first.ID)
 	targetWarm, err := q.WarmTarget(ctx, app)
 	must(err)
 	if targetWarm.Release != first.ID || targetWarm.Ordinal != first.Ordinal || targetWarm.App != app {
@@ -145,6 +200,11 @@ func testPublisher(t *testing.T, db *Store, s *publish.Service, app, token strin
 		t.Fatal("missing verified assets")
 	}
 	verify(newer)
+	after, err := s.Analytics(ctx, token, app)
+	must(err)
+	if after.Total != 9 {
+		t.Fatal("update lost views", after)
+	}
 	if watch().AssetVersions != newer.AssetVersions {
 		t.Fatal("lost asset binding")
 	}
@@ -219,5 +279,35 @@ func testPublisher(t *testing.T, db *Store, s *publish.Service, app, token strin
 	must(db.pool.QueryRow(ctx, "SELECT count(*) FROM jobs WHERE release_id=$1 AND kind='build'", again.ID).Scan(&builds))
 	if builds != 0 {
 		t.Fatal("unexpected rebuild")
+	}
+
+	testDomains(t, db, s, token, app)
+	testAvailability(t, db, s, token, app)
+	a, err := s.Get(ctx, token, app)
+	must(err)
+	_, err = s.Delete(ctx, token, app, publish.DeleteRequest{Confirm: app, Latest: a.Latest, Verified: a.Verified, Label: a.Subdomain})
+	must(err)
+	var left bool
+	must(db.pool.QueryRow(ctx, "SELECT EXISTS(SELECT FROM custom_domains WHERE app_id=$1)", app).Scan(&left))
+	if left {
+		t.Fatal("domain retained after deletion")
+	}
+	for _, host := range []string{app, a.Subdomain, customHost} {
+		out := httptest.NewRecorder()
+		s.Routes().ServeHTTP(out, httptest.NewRequest("GET", "/"+host, nil))
+		if out.Code != 404 {
+			t.Fatal("deleted route still served")
+		}
+	}
+	available, err := s.Available(ctx, token, publish.Subdomain{Label: a.Subdomain})
+	must(err)
+	if available.Available {
+		t.Fatal("deleted name can be reassigned")
+	}
+	if _, err = s.Analytics(ctx, token, app); err == nil {
+		t.Fatal("deleted statistics exposed")
+	}
+	if _, err = s.Status(ctx, token, again.ID); err == nil {
+		t.Fatal("deleted release exposed")
 	}
 }

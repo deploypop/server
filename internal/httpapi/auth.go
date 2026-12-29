@@ -42,6 +42,8 @@ func route(m *http.ServeMux, pattern string, code int, f handler) {
 				status(w, 422, "invalid_source")
 			case errors.Is(err, publish.ErrLarge):
 				status(w, 413, "too_large")
+			case errors.Is(err, publish.ErrTaken):
+				status(w, 409, "name_taken")
 			case errors.Is(err, publish.ErrConflict):
 				status(w, 409, "conflict")
 			case errors.Is(err, publish.ErrExpired):

@@ -18,6 +18,9 @@ var digest = regexp.MustCompile("^sha256:[a-f0-9]{64}$")
 var uuid = regexp.MustCompile("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
 
 type Swarm struct {
+	Gateways                                        []Edge
+	Workers                                         map[string]string
+	StaticReplicas                                  int
 	AssetApp                                        string
 	ImportDir                                       string
 	Registry, Cluster, Node, Gateway, WorkerContext string
@@ -29,6 +32,11 @@ const operation = "io.deploypop.operation"
 func docker(ctx context.Context, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
+	unlock, lockErr := commandLock(ctx)
+	if lockErr != nil {
+		return "", lockErr
+	}
+	defer unlock()
 	b, err := exec.CommandContext(ctx, "docker", args...).Output()
 	return strings.TrimSpace(string(b)), err
 }
@@ -59,7 +67,10 @@ type service struct {
 				CapabilityAdd, CapabilityDrop     []string
 				Mounts, Secrets, Configs          []json.RawMessage
 			}
-			Placement struct{ Constraints []string }
+			Placement struct {
+				Constraints []string
+				MaxReplicas uint64
+			}
 			Networks  []struct{ Target string }
 			Resources struct {
 				Limits struct{ NanoCPUs, MemoryBytes, Pids int64 }
@@ -90,14 +101,8 @@ func (s Swarm) network(ctx context.Context, j Job) (string, error) {
 	if nw.Name != n || nw.Driver != "overlay" || !nw.Internal || !nw.Attachable || nw.Labels[owner] != j.Service || !dockerID.MatchString(nw.ID) || (j.Network != "" && j.Network != nw.ID) {
 		return "", stale
 	}
-	check := func() bool {
-		id, err := docker(ctx, "inspect", "--type", "container", "--format", `{{with index .NetworkSettings.Networks "`+n+`"}}{{.NetworkID}}{{end}}`, s.Gateway)
-		return err == nil && id == nw.ID
-	}
-	if !check() {
-		if _, err := docker(ctx, "network", "connect", nw.ID, s.Gateway); err != nil || !check() {
-			return "", errors.New("gateway network unavailable")
-		}
+	if err := s.attachEdges(ctx, docker, nw); err != nil {
+		return "", err
 	}
 	return nw.ID, nil
 }
@@ -107,12 +112,12 @@ func (s Swarm) validate(j Job, t Target, v service) bool {
 	c := spec.ContainerSpec
 	limits := spec.Resources.Limits
 	return dockerID.MatchString(v.ID) && v.Spec.Name == "dp-web-"+j.Operation && v.Spec.Labels[owner] == j.Service && v.Spec.Labels[operation] == j.Operation &&
-		(t.ID == "" || t.ID == v.ID && t.Version == v.Version.Index) && v.Spec.Mode.Replicated.Replicas == 1 &&
+		(t.ID == "" || t.ID == v.ID && t.Version == v.Version.Index) && v.Spec.Mode.Replicated.Replicas == j.copies() && (j.copies() == 1 || spec.Placement.MaxReplicas == 1) &&
 		c.Image == s.Registry+"/apps/"+j.App+"@"+j.Digest && c.ReadOnly && c.User == "1000:1000" && !c.Privileged &&
 		launchMatches(j, c.Command, c.Args, c.Secrets) && len(c.Groups)+len(c.Hosts) == 0 &&
 		storageMatches(j, c.Mounts, c.Env) && len(c.Configs)+len(c.CapabilityAdd)+len(v.Endpoint.Ports) == 0 && slices.Contains(c.CapabilityDrop, "ALL") &&
 		len(spec.Networks) == 1 && spec.Networks[0].Target == t.Network &&
-		slices.Equal(spec.Placement.Constraints, []string{"node.id==" + s.Node}) &&
+		slices.Equal(spec.Placement.Constraints, []string{s.constraint(j)}) &&
 		limits.NanoCPUs == 1e9 && limits.MemoryBytes == 384<<20 && limits.Pids == 128
 }
 
@@ -142,10 +147,11 @@ func (s Swarm) Start(ctx context.Context, j Job) (Target, error) {
 	if err = inspect(ctx, "service", name, &v); err != nil {
 		args := []string{"service", "create", "--detach=true", "--name", name,
 			"--label", owner + "=" + j.Service, "--label", operation + "=" + j.Operation, "--with-registry-auth", "--no-resolve-image",
-			"--constraint", "node.id==" + s.Node, "--network", t.Network, "--replicas", "1",
+			"--network", t.Network,
 			"--limit-cpu", "1", "--limit-memory", "384M", "--limit-pids", "128",
 			"--cap-drop", "ALL", "--user", "1000:1000", "--read-only", "--log-driver", "json-file", "--log-opt", "max-size=1m", "--log-opt", "max-file=2",
 			"--restart-condition", "any", "--restart-delay", "5s", "--restart-max-attempts", "5", "--restart-window", "120s"}
+		args = append(args, s.scheduling(j)...)
 		if j.AssetVersions != "" {
 			if !j.validAssets() {
 				return t, stale
@@ -233,23 +239,10 @@ func (s Swarm) Observe(ctx context.Context, j Job, t Target) (Target, error) {
 		}
 	}
 	raw, err := docker(ctx, "service", "ps", "--no-trunc", "--filter", "desired-state=running", "-q", t.ID)
-	if err != nil || t.IP == "" || !dockerID.MatchString(raw) {
+	if err != nil || t.IP == "" {
 		return t, errors.New("waiting for task")
 	}
-	var task struct {
-		ID, ServiceID, NodeID string
-		Status                struct{ State string }
-		Spec                  struct{ ContainerSpec struct{ Image string } }
-	}
-	data, err := docker(ctx, "inspect", "--type", "task", "--format", "{{json .}}", raw)
-	if err != nil || json.Unmarshal([]byte(data), &task) != nil || task.Status.State != "running" {
-		return t, errors.New("task not running")
-	}
-	if task.ID != raw || task.ServiceID != t.ID || task.NodeID != s.Node || task.Spec.ContainerSpec.Image != v.Spec.TaskTemplate.ContainerSpec.Image || t.Task != "" && t.Task != task.ID {
-		return t, stale
-	}
-	t.Task = task.ID
-	return t, nil
+	return s.observeTasks(ctx, j, t, v.Spec.TaskTemplate.ContainerSpec.Image, raw, docker)
 }
 
 func (s Swarm) Remove(ctx context.Context, j Job, id string) error {

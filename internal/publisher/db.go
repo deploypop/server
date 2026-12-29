@@ -9,10 +9,13 @@ import (
 	"time"
 
 	"github.com/deploypop/server/internal/auth"
+	"github.com/deploypop/server/internal/platform"
 	"github.com/jackc/pgx/v5"
 )
 
 type Job struct {
+	Static                                                     bool
+	Replicas                                                   int
 	AssetVersions                                              string
 	Migration, ImportID, Attach                                string
 	Imported                                                   bool
@@ -43,16 +46,27 @@ const authorized = `a.status='active' AND w.status='active' AND m.status='active
 func (q Queue) Claim(ctx context.Context) (Job, error) {
 	var job Job
 	err := pgx.BeginFunc(ctx, q.DB, func(tx pgx.Tx) error {
+		var managed bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM fleet_control)").Scan(&managed); err != nil {
+			return err
+		}
+		scope, scoped := q.DB.(platform.FencedDB)
+		if scoped != managed {
+			return platform.ErrFenced
+		}
 		var allowed bool
 		var attempt int
-		err := tx.QueryRow(ctx, `SELECT j.id::text,j.operation_id::text,r.id::text,s.id::text,a.id::text,r.image_digest,s.generation,
+		err := tx.QueryRow(ctx, `SELECT coalesce(r.workload='static',false),j.id::text,j.operation_id::text,r.id::text,s.id::text,a.id::text,r.image_digest,s.generation,
  coalesce(s.cluster_id,''),coalesce(s.network_ref,''),coalesce(s.swarm_service_id,''),coalesce(r.sqlite_file,''),coalesce(r.database_engine,''),coalesce(r.migration_sha256,''),
  coalesce((SELECT id::text FROM service_imports WHERE service_id=s.id),''),
  coalesce((SELECT attachment_dir FROM service_imports WHERE service_id=s.id),''),
  EXISTS(SELECT FROM service_imports WHERE service_id=s.id AND ready_at IS NOT NULL),j.attempt,(`+authorized+`)`+binding+`
- WHERE j.kind='deploy' AND ((j.state='queued' AND r.status='built' AND j.not_before<=now()) OR
+ WHERE j.kind='deploy' AND (fleet_owned(s.id) OR ($1::boolean AND s.cluster_id IS NULL
+ AND NOT EXISTS(SELECT FROM fleet_placements WHERE service_id=s.id)
+ AND fleet_pick($2,CASE WHEN r.database_engine IS NULL THEN 1 ELSE 4 END) IS NOT NULL))
+ AND ((j.state='queued' AND r.status='built' AND j.not_before<=now()) OR
  (j.state='leased' AND r.status IN ('deploying','verifying') AND j.lease_until<=clock_timestamp()))
- ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j,r,s SKIP LOCKED`).Scan(&job.ID, &job.Operation, &job.Release, &job.Service, &job.App, &job.Digest, &job.Generation, &job.Cluster, &job.Network, &job.Previous, &job.SQLite, &job.Engine, &job.Migration, &job.ImportID, &job.Attach, &job.Imported, &attempt, &allowed)
+ ORDER BY fleet_owned(s.id) DESC,j.created_at,j.id LIMIT 1 FOR UPDATE OF j,r,s SKIP LOCKED`, managed, scope.Cluster).Scan(&job.Static, &job.ID, &job.Operation, &job.Release, &job.Service, &job.App, &job.Digest, &job.Generation, &job.Cluster, &job.Network, &job.Previous, &job.SQLite, &job.Engine, &job.Migration, &job.ImportID, &job.Attach, &job.Imported, &attempt, &allowed)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -68,6 +82,20 @@ func (q Queue) Claim(ctx context.Context) (Job, error) {
 			job = Job{}
 			return err
 		}
+		if managed {
+			cost := 1
+			if job.Engine != "" {
+				cost = 4
+			}
+			node, e := platform.Place(ctx, tx, job.Service, scope.Cluster, cost)
+			if e != nil {
+				return e
+			}
+			if node != scope.Node {
+				job = Job{}
+				return nil
+			}
+		}
 		job.Lease = rand.Text() + rand.Text()
 		job.Probe = rand.Text() + rand.Text()
 		_, err = tx.Exec(ctx, `WITH lease AS (UPDATE jobs SET state='leased',attempt=attempt+1,lease_owner=$2,lease_until=clock_timestamp()+interval '150 seconds' WHERE id=$1 RETURNING release_id)
@@ -81,7 +109,7 @@ func (q Queue) guard(ctx context.Context, j Job, f func(pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, q.DB, func(tx pgx.Tx) error {
 		var ok bool
 		err := tx.QueryRow(ctx, `SELECT (`+authorized+`)`+binding+`
- WHERE j.id=$1 AND j.lease_owner=$2 AND j.state='leased' AND j.lease_until>clock_timestamp()
+ WHERE fleet_owned(s.id) AND j.id=$1 AND j.lease_owner=$2 AND j.state='leased' AND j.lease_until>clock_timestamp()
  AND j.operation_id=$3 AND j.kind='deploy' AND r.id=$4 AND r.image_digest=$5 AND s.generation=$6
  AND s.id=$7 AND a.id=$8 AND coalesce(r.sqlite_file,'')=$9 AND coalesce(r.database_engine,'')=$10 AND coalesce(r.migration_sha256,'')=$11 AND r.status IN ('deploying','verifying') FOR UPDATE OF j,r,s FOR SHARE OF a,w,m,u,c`,
 			j.ID, j.Lease, j.Operation, j.Release, j.Digest, j.Generation, j.Service, j.App, j.SQLite, j.Engine, j.Migration).Scan(&ok)
@@ -171,9 +199,9 @@ func (q Queue) Verified(ctx context.Context, j Job, t Target, site, hostname str
 		}
 		// Evidence first. Foreign keys forbid moving a verified pointer ahead of it.
 		tag, err := tx.Exec(ctx, `UPDATE deployments SET state='verified',verified_at=clock_timestamp(),trial_until=NULL,probe_key=NULL,
- evidence=jsonb_build_object('task',$3::text,'url',$4::text,'release',release_id,'digest',desired_digest,'checks',3,'asset_versions',$8::text)
+ evidence=jsonb_build_object('task',$3::text,'url',$4::text,'release',release_id,'digest',desired_digest,'checks',3,'asset_versions',$8::text,'replicas',$9::int)
  WHERE operation_id=$1 AND probe_key=$2 AND state='verifying' AND trial_until>clock_timestamp()
- AND backend_ip=$5::inet AND swarm_service_id=$6 AND spec_version=$7`, j.Operation, j.Probe, t.Task, site, t.IP, t.ID, t.Version, j.AssetVersions)
+ AND backend_ip=$5::inet AND swarm_service_id=$6 AND spec_version=$7`, j.Operation, j.Probe, t.Task, site, t.IP, t.ID, t.Version, j.AssetVersions, j.copies())
 		if err != nil {
 			return err
 		}
@@ -233,7 +261,7 @@ func (q Queue) Retire(ctx context.Context, s Swarm) error {
 	err := pgx.BeginFunc(ctx, q.DB, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT d.service_id::text,d.operation_id::text,d.swarm_service_id FROM deployments d
   JOIN services s ON s.id=d.service_id LEFT JOIN deployments live ON live.release_id=s.verified_release_id
-  WHERE d.cluster_id=$1 AND d.retired_at IS NULL AND d.swarm_service_id IS DISTINCT FROM s.swarm_service_id
+  WHERE fleet_owned(s.id) AND d.cluster_id=$1 AND d.retired_at IS NULL AND d.swarm_service_id IS DISTINCT FROM s.swarm_service_id
   AND (d.state='failed' OR (d.state='verified' AND live.verified_at < now()-interval '8 seconds'))
   ORDER BY d.id LIMIT 1`, s.Cluster).Scan(&j.Service, &j.Operation, &id)
 	})

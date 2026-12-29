@@ -44,7 +44,7 @@ paths:
     post:
       operationId: startLogin
       summary: Request an email code for this CLI process
-      description: Invite-only services require an active email grant. Requests share a cumulative mail budget. Request acceptance does not guarantee inbox delivery.
+      description: Open signup creates a personal workspace on first successful verification. Invite-only services require an active email grant. Requests share a cumulative mail budget. Request acceptance does not guarantee inbox delivery.
       requestBody:
         required: true
         content:
@@ -61,7 +61,7 @@ paths:
       responses:
         '202': {$ref: '#/components/responses/Accepted'}
         '400': {$ref: '#/components/responses/Error'}
-        '401': {description: An active invitation is required}
+        '401': {description: Address unavailable or registration closed}
         '429': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
   /v1/auth/challenges/{id}/resend:
@@ -194,10 +194,38 @@ paths:
               additionalProperties: false
               properties:
                 name: {type: string, minLength: 1, maxLength: 128}
+                runtime: {type: string, enum: [static, vite, node, go], description: Optional quota precheck before creating an app. Registration rechecks the actual runtime.}
+                subdomain: {$ref: '#/components/schemas/Label'}
       responses:
         '201': {$ref: '#/components/responses/App'}
         '409': {$ref: '#/components/responses/Error'}
         '429': {$ref: '#/components/responses/AppLimit'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/subdomains/check:
+    post:
+      operationId: checkSubdomain
+      security: [{bearer: []}]
+      requestBody: {$ref: '#/components/requestBodies/Subdomain'}
+      responses:
+        '200':
+          description: Availability hint only. The database resolves competing claims.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available]
+                properties:
+                  available: {type: boolean}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/apps/{app}/subdomain:
+    post:
+      operationId: claimSubdomain
+      security: [{bearer: []}]
+      parameters: [{$ref: '#/components/parameters/AppID'}]
+      requestBody: {$ref: '#/components/requestBodies/Subdomain'}
+      responses:
+        '200': {$ref: '#/components/responses/App'}
+        '409': {$ref: '#/components/responses/Error'}
         default: {$ref: '#/components/responses/Error'}
   /v1/apps/{app}:
     get:
@@ -207,6 +235,103 @@ paths:
         - {$ref: '#/components/parameters/AppID'}
       responses:
         '200': {$ref: '#/components/responses/App'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/apps/{app}/domain:
+    parameters: [{$ref: '#/components/parameters/AppID'}]
+    get:
+      operationId: getCustomDomain
+      security: [{bearer: []}]
+      responses:
+        '200': {$ref: '#/components/responses/Domain'}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: changeCustomDomain
+      description: One hostname per published app. Add returns a TXT challenge for _deploypop.<hostname> and an A address. For a subdomain use the CNAME target instead of A if desired. Verify and remove require the current challenge. Keep both records for renewal. Active indicates a DNS lease, independent of app availability and on-demand HTTPS issuance.
+      security: [{bearer: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, hostname]
+              properties:
+                action: {type: string, enum: [add, verify, remove]}
+                hostname: {type: string, format: hostname, maxLength: 241}
+                challenge: {type: string}
+      responses:
+        '200': {$ref: '#/components/responses/Domain'}
+        '409': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/apps/{app}/availability:
+    post:
+      operationId: setAppAvailability
+      summary: Take an app offline or resume its verified version
+      description: Owner only. Send the generation and verified release from getApp. The change is asynchronous. Read availability using getApp. Both routes stay closed until a successful resume check. The application keeps its quota slot and persistent data. A stale snapshot or a concurrent release returns 409.
+      security: [{bearer: []}]
+      parameters: [{$ref: '#/components/parameters/AppID'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, verified_release_id, generation]
+              properties:
+                action: {type: string, enum: [pause, resume]}
+                verified_release_id: {type: string, format: uuid}
+                generation: {type: integer, format: int64, minimum: 1}
+      responses:
+        '200': {$ref: '#/components/responses/App'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/apps/{app}/delete:
+    post:
+      operationId: deleteApp
+      summary: Permanently unpublish an app and release its quota
+      description: Owner only. Echo the reviewed identifiers from getApp, using empty strings for missing values. A pending release or a changed snapshot prevents deletion. Explicit consent is required for persistent data. The name stays reserved. Resource cleanup is asynchronous. Same-owner retries are safe.
+      security: [{bearer: []}]
+      parameters: [{$ref: '#/components/parameters/AppID'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirm_app_id]
+              properties:
+                confirm_app_id: {type: string, format: uuid}
+                latest_release_id: {type: string}
+                verified_release_id: {type: string}
+                subdomain: {type: string}
+                delete_data: {type: boolean, default: false}
+      responses:
+        '200':
+          description: No longer routable or counted against the owner's quota.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [app_id]
+                properties:
+                  app_id: {type: string, format: uuid}
+                  app_quota: {$ref: '#/components/schemas/AppQuota'}
+        '409': {$ref: '#/components/responses/Error'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/apps/{app}/analytics:
+    get:
+      operationId: getAppAnalytics
+      summary: Browser page views for a member's app across releases and hostnames
+      security: [{bearer: []}]
+      parameters: [{$ref: '#/components/parameters/AppID'}]
+      responses:
+        '200':
+          description: Seven Hong Kong calendar days, oldest first. Days before since have no coverage.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppTraffic'}
         default: {$ref: '#/components/responses/Error'}
   /v1/apps/{app}/runtime:
     get:
@@ -370,6 +495,17 @@ paths:
         '429': {$ref: '#/components/responses/Error'}
         default: {$ref: '#/components/responses/Error'}
 components:
+  requestBodies:
+    Subdomain:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [label]
+            additionalProperties: false
+            properties:
+              label: {$ref: '#/components/schemas/Label'}
   parameters:
     AppID: {in: path, name: app, required: true, schema: {type: string, format: uuid}}
     ReleaseID: {in: path, name: id, required: true, schema: {type: string, format: uuid}}
@@ -382,8 +518,32 @@ components:
   securitySchemes:
     bearer: {type: http, scheme: bearer}
   schemas:
-    Runtime: {type: string, enum: [static, vite, node]}
+    Label:
+      type: string
+      pattern: '^[a-z][a-z0-9-]{1,30}[a-z0-9]$'
+      description: A single optional label. No consecutive hyphens or reserved names. Bound once globally. A conflicting name returns name_taken.
+    Runtime: {type: string, enum: [static, vite, node, go]}
     SourceDigest: {type: string, pattern: '^[a-f0-9]{64}$'}
+    AppTraffic:
+      type: object
+      required: [since, total, days]
+      properties:
+        since: {type: string, format: date, description: Earliest day eligible for counting}
+        total: {type: integer, minimum: 0, description: All recorded page views}
+        days:
+          type: array
+          minItems: 7
+          maxItems: 7
+          items:
+            type: object
+            required: [day, views, visitors, mobile, desktop, other]
+            properties:
+              day: {type: string, format: date}
+              views: {type: integer, minimum: 0}
+              visitors: {type: integer, minimum: 0, description: Estimated daily unique visitors. Do not sum across days.}
+              mobile: {type: integer, minimum: 0, description: Mobile and tablet page views}
+              desktop: {type: integer, minimum: 0}
+              other: {type: integer, minimum: 0}
     RuntimeSnapshot:
       type: object
       required: [state]
@@ -404,8 +564,13 @@ components:
       type: object
       required: [app_id, name, hostname]
       properties:
+        generation: {type: integer, format: int64, minimum: 0, readOnly: true}
+        availability: {type: string, enum: [unpublished, online, pausing, offline, resuming, pause_failed, resume_failed], readOnly: true}
+        has_data: {type: boolean, description: Deletion requires explicit consent to remove persistent data.}
+        today_views: {type: integer, minimum: 0, description: Page views today in Hong Kong time}
         app_id: {type: string, format: uuid}
         name: {type: string}
+        subdomain: {$ref: '#/components/schemas/Label'}
         hostname: {type: string, description: Reserved name only. No live URL is implied.}
         database_engine: {type: string, enum: [mysql, postgresql], readOnly: true}
         sqlite_file: {type: string, description: Reserved SQLite file basename for this app, readOnly: true}
@@ -446,7 +611,7 @@ components:
     Hex32: {type: string, pattern: '^[a-f0-9]{64}$', writeOnly: true}
     AppQuota:
       type: object
-      description: Invited accounts only. IDs include untyped apps. Current releases and pending replacements reserve one slot per class per app. Persistent database bindings retain a backend slot on failure.
+      description: Hosted creators, including self-registered accounts. IDs include untyped apps. Current releases and pending replacements reserve one slot per class per app. Persistent database bindings retain a backend slot on failure.
       required: [apps, app_limit, static, static_limit, backend, backend_limit]
       properties:
         apps: {type: integer, minimum: 0}
@@ -466,6 +631,20 @@ components:
         session_id: {type: string, format: uuid}
         expires_at: {type: string, format: date-time}
   responses:
+    Domain:
+      description: Custom domain setup or active false with no hostname if disconnected.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [active]
+            properties:
+              active: {type: boolean}
+              hostname: {type: string}
+              challenge: {type: string}
+              address: {type: string, format: ipv4}
+              target: {type: string}
+              problem: {type: string, enum: [txt, address, dns, expired]}
     AppLimit:
       description: App ID cap, static or backend capacity reached, or temporary queue saturation (rate_limited). An existing app can update within its current class.
       content:
@@ -504,4 +683,4 @@ components:
             type: object
             required: [status]
             properties:
-              status: {type: string, enum: [invalid_input, unauthorized, recent_login_required, not_found, rate_limited, unavailable, invalid_source, conflict, too_large, expired]}
+              status: {type: string, enum: [invalid_input, unauthorized, recent_login_required, not_found, rate_limited, unavailable, invalid_source, conflict, name_taken, too_large, expired]}

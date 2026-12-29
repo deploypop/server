@@ -104,3 +104,33 @@ func TestTrimPool(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestGoOnlyExecutable(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode int64
+		ok   bool
+	}{{"server", 0755, true}, {"server", 0644, false}, {"other", 0755, false}} {
+		var in, out bytes.Buffer
+		w := tar.NewWriter(&in)
+		if err := w.WriteHeader(&tar.Header{Name: tc.name, Size: 1, Mode: tc.mode}); err != nil {
+			t.Fatal(err)
+		}
+		w.Write([]byte("x"))
+		w.Close()
+		err := sanitize(&in, &out, "go", true)
+		if (err == nil) != tc.ok {
+			t.Fatal(tc, err)
+		}
+		if tc.ok {
+			r := tar.NewReader(&out)
+			h, err := r.Next()
+			if err != nil || h.Name != "app/server" || h.Mode != 0755 {
+				t.Fatal("missing binary")
+			}
+			if h, _ = r.Next(); h != nil {
+				t.Fatal("unexpected files")
+			}
+		}
+	}
+}

@@ -29,6 +29,7 @@ func (s *Service) Runtime(ctx context.Context, token, id string, logs bool) (Run
 		}
 		return tx.QueryRow(ctx, `SELECT CASE
    WHEN r.id IS NULL THEN 'unpublished'
+   WHEN s.desired_state='sleeping' THEN CASE WHEN s.observed_state='sleeping' THEN 'sleeping' ELSE 'unknown' END
    WHEN x.service_id IS NULL OR s.observed_at IS NULL OR s.observed_at<clock_timestamp()-interval '30 seconds' THEN 'unknown'
    ELSE s.observed_state END, coalesce(r.ordinal,0),s.observed_at,coalesce(x.reason,''),x.incident_at,x.recovered_at,
    CASE WHEN $3 AND x.logs_at>now()-interval '24 hours' THEN x.logs_at END,

@@ -51,8 +51,9 @@ func (s *Service) Restore(ctx context.Context, token, appID, key string, in Roll
 	err := s.sessions.WithIdentity(ctx, token, func(tx pgx.Tx, me auth.Identity) error {
 		var service, current, id string
 		var generation int64
-		err := tx.QueryRow(ctx, `SELECT s.id::text,coalesce(s.verified_release_id::text,''),s.generation FROM services s JOIN apps a ON s.app_id=a.id
- WHERE a.id=$1 AND a.workspace_id=$2 AND a.status='active' FOR UPDATE OF s,a`, appID, me.WorkspaceID).Scan(&service, &current, &generation)
+		var paused bool
+		err := tx.QueryRow(ctx, `SELECT s.id::text,coalesce(s.verified_release_id::text,''),s.generation,s.desired_state='sleeping' FROM services s JOIN apps a ON s.app_id=a.id
+ WHERE a.id=$1 AND a.workspace_id=$2 AND a.status='active' FOR UPDATE OF s,a`, appID, me.WorkspaceID).Scan(&service, &current, &generation, &paused)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return auth.ErrNotFound
 		}
@@ -72,10 +73,10 @@ func (s *Service) Restore(ctx context.Context, token, appID, key string, in Roll
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if current != in.Current {
+		if paused || current != in.Current {
 			return ErrConflict
 		}
-		if s.sessions.RequiresInvitation(me.Email) {
+		if s.sessions.HostedCreator(me.Email) {
 			var runtime string
 			err = tx.QueryRow(ctx, `SELECT runtime FROM releases WHERE service_id=$1 AND ordinal=$2 AND status='verified' AND runtime IS NOT NULL`, service, in.Ordinal).Scan(&runtime)
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -91,8 +92,8 @@ func (s *Service) Restore(ctx context.Context, token, appID, key string, in Roll
 		if err = replacePending(ctx, tx, service, ""); err != nil {
 			return err
 		}
-		err = tx.QueryRow(ctx, `INSERT INTO releases(workspace_id,service_id,actor_id,session_id,ordinal,request_key,request_hash,kind,restore_from,runtime,image_digest,config_version,policy_version,status,sqlite_file,database_engine)
-  SELECT r.workspace_id,r.service_id,$2,$3,(SELECT max(ordinal)+1 FROM releases WHERE service_id=$1),$4,$5,'restore',r.id,r.runtime,r.image_digest,cur.config_version,cur.policy_version,'built',r.sqlite_file,r.database_engine
+		err = tx.QueryRow(ctx, `INSERT INTO releases(workspace_id,service_id,actor_id,session_id,ordinal,request_key,request_hash,kind,restore_from,runtime,image_digest,config_version,policy_version,status,sqlite_file,database_engine,workload,plugin_revision)
+  SELECT r.workspace_id,r.service_id,$2,$3,(SELECT max(ordinal)+1 FROM releases WHERE service_id=$1),$4,$5,'restore',r.id,r.runtime,r.image_digest,cur.config_version,cur.policy_version,'built',r.sqlite_file,r.database_engine,r.workload,r.plugin_revision
   FROM releases r JOIN releases cur ON cur.id=$6 AND cur.service_id=r.service_id
   WHERE r.service_id=$1 AND r.ordinal=$7 AND r.id<>cur.id AND r.status='verified' AND r.runtime IS NOT NULL AND r.policy_version=cur.policy_version AND r.sqlite_file IS NOT DISTINCT FROM cur.sqlite_file
  AND r.database_engine IS NOT DISTINCT FROM cur.database_engine

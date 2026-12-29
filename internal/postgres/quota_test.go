@@ -19,10 +19,18 @@ import (
 	"github.com/deploypop/server/internal/auth"
 	"github.com/deploypop/server/internal/httpapi"
 	"github.com/deploypop/server/internal/publish"
+	"github.com/deploypop/server/internal/publisher"
 )
 
 // Keep the quota fixtures out of the tests of the shared ten-job upload queue.
-func TestInvitedAppLimits(t *testing.T) {
+func TestInvitedAppLimits(t *testing.T) { testAppLimits(t, false) }
+func TestSignupAppLimits(t *testing.T)  { testAppLimits(t, true) }
+
+func testAppLimits(t *testing.T, signup bool) {
+	name := "quota_test"
+	if signup {
+		name = "signup_test"
+	}
 	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
@@ -33,16 +41,20 @@ func TestInvitedAppLimits(t *testing.T) {
 	admin, err := Open(ctx, testDSN(t))
 	must(err)
 	defer admin.Close()
-	_, err = admin.pool.Exec(ctx, "CREATE DATABASE quota_test")
+	_, err = admin.pool.Exec(ctx, "CREATE DATABASE "+name)
 	must(err)
-	db, err := Open(ctx, strings.Replace(testDSN(t), "/postgres?", "/quota_test?", 1))
+	db, err := Open(ctx, strings.Replace(testDSN(t), "/postgres?", "/"+name+"?", 1))
 	must(err)
 	defer db.Close()
 	_, err = db.Migrate(ctx)
 	must(err)
 	exec := func(sql string, args ...any) { t.Helper(); _, err := db.pool.Exec(ctx, sql, args...); must(err) }
 	box := &testInbox{}
-	sessions, err := auth.NewInvited(db, [32]byte{1}, box, 20, "", nil)
+	newService := auth.NewInvited
+	if signup {
+		newService = auth.NewSignup
+	}
+	sessions, err := newService(db, [32]byte{1}, box, 20, "", nil)
 	must(err)
 	root := t.TempDir()
 	must(os.Chmod(root, 0700))
@@ -52,8 +64,10 @@ func TestInvitedAppLimits(t *testing.T) {
 	handler := httpapi.Handler(db, sessions, s)
 	login := func(email string) auth.Login {
 		t.Helper()
-		_, err := auth.Invite(ctx, db, "grant", email)
-		must(err)
+		if !signup {
+			_, err := auth.Invite(ctx, db, "grant", email)
+			must(err)
+		}
 		proof := make([]byte, 32)
 		hash := sha256.Sum256(proof)
 		c, err := sessions.Start(ctx, auth.Start{Email: email, RequestHash: hex.EncodeToString(hash[:])}, "local")
@@ -210,7 +224,9 @@ func TestInvitedAppLimits(t *testing.T) {
 
 	backend, other := race([]int{lose, 1}, []publish.Register{node, sqlite}, key+"-backend", appquota.ErrBackend)
 	usage(a, 11, 10, 1)
-	for _, plan := range []publish.Register{sqlite, mysql, pg, node} {
+	goWeb := node
+	goWeb.Runtime = "go"
+	for _, plan := range []publish.Register{sqlite, mysql, pg, node, goWeb} {
 		denied(apps[other].ID, plan, "backend_app_limit")
 	}
 	if _, err = s.Restore(ctx, a.Token, apps[0].ID, key+"-restore", publish.Rollback{Current: live.ID, Ordinal: old.Ordinal}); !errors.Is(err, appquota.ErrBackend) {
@@ -219,6 +235,12 @@ func TestInvitedAppLimits(t *testing.T) {
 	// Failed attempts without a binding free the slot, including the old CLI's
 	// name-only reservation. Failed database startups with a binding do not.
 	exec(`UPDATE releases SET status='failed' WHERE status='uploading' AND service_id=(SELECT id FROM services WHERE app_id=$1)`, apps[backend].ID)
+	usage(a, 11, 10, 0)
+	gr, err := s.Register(ctx, a.Token, apps[lose].ID, key+"-go", goWeb)
+	must(err)
+	usage(a, 11, 10, 1)
+	denied(apps[1].ID, node, "backend_app_limit")
+	exec("UPDATE releases SET status='failed' WHERE id=$1", gr.ID)
 	usage(a, 11, 10, 0)
 	dbRelease, err := s.Register(ctx, a.Token, apps[lose].ID, key+"-db", mysql)
 	must(err)
@@ -264,12 +286,120 @@ func TestInvitedAppLimits(t *testing.T) {
          SELECT service_id,'test','node','app.db' FROM releases WHERE id=$1`, pending.ID)
 	exec("UPDATE releases SET status='failed' WHERE id=$1", pending.ID)
 	usage(b, 1, 0, 1)
+	_, err = s.Create(ctx, b.Token, "quota-typed-backend", publish.Create{Name: "second", Runtime: "node"})
+	if !errors.Is(err, appquota.ErrBackend) {
+		t.Fatal("typed create should reject before reserving an ID", err)
+	}
+	usage(b, 1, 0, 1)
 	_, err = auth.Invite(ctx, db, "revoke", a.Email)
 	must(err)
 	_, err = sessions.Me(ctx, a.Token)
 	if !errors.Is(err, auth.ErrDenied) {
 		t.Fatal("revoked identity", err)
 	}
+	if signup {
+		if _, err := sessions.Start(ctx, auth.Start{Email: a.Email, RequestHash: strings.Repeat("0", 64)}, "local"); !errors.Is(err, auth.ErrDenied) {
+			t.Fatal("signup revived revoked access", err)
+		}
+		_, err = auth.Invite(ctx, db, "grant", a.Email)
+		must(err)
+	}
 	again := login(a.Email)
 	usage(again, 11, 10, 1)
+	// The same verified pointer and backend bindings count while offline.
+	exec("UPDATE services SET desired_state='sleeping',generation=generation+1 WHERE app_id IN ($1,$2)", apps[2].ID, apps[lose].ID)
+	usage(again, 11, 10, 1)
+	paused, err := s.Get(ctx, again.Token, apps[2].ID)
+	must(err)
+	if _, err = s.SetAvailability(ctx, b.Token, paused.ID, publish.AvailabilityChange{Action: "resume", Verified: paused.Verified, Generation: paused.Generation}); !errors.Is(err, auth.ErrNotFound) {
+		t.Fatal("foreign resume", err)
+	}
+	exec("UPDATE services SET desired_state='running' WHERE app_id IN ($1,$2)", apps[2].ID, apps[lose].ID)
+
+	t.Run("delete and reuse slots", func(t *testing.T) {
+		ctx := t.Context()
+		id := apps[1].ID
+		snapshot, err := s.Get(ctx, again.Token, id)
+		must(err)
+		in := publish.DeleteRequest{Confirm: id, Latest: snapshot.Latest, Verified: snapshot.Verified}
+		request := func(token string, in publish.DeleteRequest, code int) {
+			data, _ := json.Marshal(in)
+			req := httptest.NewRequest("POST", "/v1/apps/"+id+"/delete", bytes.NewReader(data))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+token)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			if w.Code != code {
+				t.Fatalf("delete returned %d, want %d", w.Code, code)
+			}
+		}
+		request("", in, 401)
+		request(a.Token, in, 401)
+		request(b.Token, in, 404)
+		request(again.Token, publish.DeleteRequest{}, 400)
+		request(again.Token, publish.DeleteRequest{Confirm: id}, 409)
+		usage(again, 11, 10, 1)
+		peer := login(a.Email)
+		started := make(chan struct{})
+		replies := make(chan error, 2)
+		for _, tok := range []string{again.Token, peer.Token} {
+			go func() { <-started; _, err := s.Delete(ctx, tok, id, in); replies <- err }()
+		}
+		close(started)
+		must(<-replies)
+		must(<-replies)
+		request(again.Token, in, 200)
+		request(b.Token, in, 404)
+		usage(again, 10, 9, 1)
+		if _, err = s.Get(ctx, again.Token, id); !errors.Is(err, auth.ErrNotFound) {
+			t.Fatal("deleted app exposed", err)
+		}
+		if _, err = s.Register(ctx, again.Token, id, key+"-deleted", static); !errors.Is(err, auth.ErrNotFound) {
+			t.Fatal("published to tombstone", err)
+		}
+		newApp, err := create(again.Token, 33)
+		must(err)
+		rel, err := s.Register(ctx, again.Token, newApp.ID, key+"-reuse", static)
+		must(err)
+		usage(again, 11, 10, 1)
+		if _, err = s.Delete(ctx, again.Token, newApp.ID, publish.DeleteRequest{Confirm: newApp.ID, Latest: rel.ID}); !errors.Is(err, publish.ErrConflict) {
+			t.Fatal("pending upload deleted", err)
+		}
+		data := publish.DeleteRequest{Confirm: own.ID, Latest: pending.ID}
+		if _, err = s.Delete(ctx, b.Token, own.ID, data); !errors.Is(err, publish.ErrConflict) {
+			t.Fatal("deleted data without approval", err)
+		}
+		data.Data = true
+		result, err := s.Delete(ctx, b.Token, own.ID, data)
+		must(err)
+		if result.Quota == nil || result.Quota.Backend != 0 {
+			t.Fatal("missing updated quota")
+		}
+		usage(b, 0, 0, 0)
+		newDB, err := s.Create(ctx, b.Token, "create-after-delete", publish.Create{Name: "new-db", Runtime: "node"})
+		must(err)
+		_, err = s.Register(ctx, b.Token, newDB.ID, key+"-new-db", sqlite)
+		must(err)
+		usage(b, 1, 0, 1)
+		// No real container host. A broken worker must leave both cleanups retryable.
+		dir := t.TempDir()
+		t.Setenv("PATH", dir)
+		q := publisher.Queue{DB: db}
+		swarm := publisher.Swarm{Cluster: "test", Node: "node"}
+		if q.CleanupDeleted(ctx, swarm) == nil {
+			t.Fatal("cleanup accepted missing engine")
+		}
+		exec("UPDATE jobs SET not_before=now() WHERE kind='cleanup'")
+		must(os.WriteFile(dir+"/docker", []byte("#!/bin/sh\ncase \"$1:$2\" in info:--format) echo node;; *:ls) exit 0;; *) exit 2;; esac\n"), 0700))
+		for range 2 {
+			must(q.CleanupDeleted(ctx, swarm))
+		}
+		var n int
+		must(db.pool.QueryRow(ctx, "SELECT count(*) FROM apps WHERE status='deleted'").Scan(&n))
+		if n != 2 {
+			t.Fatal("cleanup count", n)
+		}
+		request(again.Token, in, 200)
+		usage(again, 11, 10, 1)
+	})
 }

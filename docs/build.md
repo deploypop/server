@@ -13,9 +13,25 @@
 
 受控应用可开启[静态资源识别、版本清单与回滚](assets.md)。
 
+## 内置构建插件（开发版）
+
+[插件目录](../internal/build/plugins) 的一个 JSON 描述一种类型，同名脚本在断网沙箱执行。注册时对清单、构建及运行镜像摘要与脚本计算 SHA-256。构建器用 X-Deploypop-Plugins 报告可执行的摘要。该值用于派单，不能代替构建器身份验证。项目只能选已注册类型，不接受自带插件或 Dockerfile 指令。
+
+Go 使用单模块，根目录包含 go.mod 与 main.go。多入口项目用 deploypop-go.txt 指向 cmd/api 这样的目录，目录内必须有 main.go。只接受一层命令名。应用需监听所有接口的 PORT。以 Go 1.26、CGO_ENABLED=0、GOWORK=off 和只读模块模式编译，最终镜像仅在 Alpine 基础层上添加 /app/server。暂不提供 Go 的托管数据库绑定。
+
+### Go 依赖自动下载（本地验证）
+
+构建器进程设置 `DEPLOYPOP_GO_PROXY` 后，按 go.mod 的 require 列表取直接和间接依赖。使用运行方信任的单个 HTTPS 模块代理，测试可指定带端口的回环 HTTP 地址。仅允许官方代理向其对象存储跳转一次。不使用开发者 GOPROXY、direct、项目凭据或自动切换源。模块名和版本对代理可见，只使用允许公开的模块。未配置时保留 DEPLOYPOP_BUILD_DIR/go-proxy 的预置文件模式。
+
+- 先运行 go mod tidy 并带上 go.sum。只处理固定版本和完整的模块与 go.mod 校验值。自动模式不接收 replace，私有依赖、CGO 和动态下载工具链暂不支持。
+- 每项通过 .mod、.info、.zip 取回。构建器校验版本、模块 ZIP 结构、模块内容与 go.mod 的 h1 后原子写入独立缓存。命中后重新核验，损坏时重新下载。只将当前任务需要的文件只读挂载至断网沙箱。校验值来自项目锁文件，不能证明模块作者可信。
+- 每个项目最多 512 个模块、合计 256 MiB，单个 ZIP 上限 128 MiB。缓存目标为 1 GiB。按模块统计下载和命中，缺少必要材料时返回 DEPENDENCY_FAILED，保留已验收的线上版本。
+
+扩展语言时添加受审镜像、清单和脚本，在 CLI 注册识别规则，同步 API 枚举和测试。如需新的依赖格式或输出约束，在监督进程单独实现并验证。运行、验证、切流和回滚继续使用统一流程。
+
 ## 运行方配置
 
-默认 `make dev` 只启动临时 API、收件目录、源码目录和数据库。要启用构建，在服务端运行 `make build` 和 `make migrate`，启动 API 与独立的 `bin/build-agent`。使用专用 Linux amd64 构建机，预装 Docker CLI、Docker Engine 和名为 runsc 的 gVisor 运行时。预拉 [image.go](../internal/agent/image.go) 固定摘要的 Node 22 Alpine 镜像，运行时禁止自动拉取。API 不使用 Docker Socket。
+默认 `make dev` 只启动临时 API、收件目录、源码目录和数据库。要启用构建，在服务端运行 `make build` 和 `make migrate`，启动 API 与独立的 `bin/build-agent`。使用专用 Linux 构建机，预装 Docker CLI、Docker Engine 和名为 runsc 的 gVisor 运行时。按 [插件镜像表](../internal/build/plugin.go) 和 [Node 摘要](../internal/build/protocol.go) 预拉 Node、Go 和 Alpine 镜像，运行时禁止自动拉取。API 不使用 Docker Socket。
 
 | 配置 | 用途 |
 | --- | --- |

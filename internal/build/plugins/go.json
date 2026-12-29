@@ -1,0 +1,5 @@
+{
+  "id": "go", "version": 1, "kind": "web", "requires": ["go.mod"],
+  "builder": "golang", "dependencies": "gomod", "runtimeImage": "alpine",
+  "entry": "server", "start": ["/app/server"]
+}

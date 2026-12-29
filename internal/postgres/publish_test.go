@@ -102,6 +102,15 @@ func publishTests(t *testing.T, db *Store) {
 	request("POST", apps, a.Token, key, publish.Create{Name: "different"}, 409, nil)
 	appPath := apps + "/" + app.ID
 	request("GET", appPath, b.Token, "", nil, 404, nil)
+	request("GET", appPath+"/analytics", "", "", nil, 401, nil)
+	request("GET", appPath+"/domain", b.Token, "", nil, 404, nil)
+	request("POST", appPath+"/domain", b.Token, "", publish.DomainChange{Action: "add", Host: "example.org"}, 404, nil)
+	request("GET", appPath+"/analytics", b.Token, "", nil, 404, nil)
+	var empty publish.Traffic
+	request("GET", appPath+"/analytics", a.Token, "", nil, 200, &empty)
+	if empty.Total != 0 || len(empty.Days) != 7 || empty.Since != empty.Days[6].Day {
+		t.Fatal("invalid empty analytics", empty)
+	}
 	for _, suffix := range []string{"/runtime", "/logs"} {
 		request("GET", appPath+suffix, "", "", nil, 401, nil)
 		request("GET", appPath+suffix, b.Token, "", nil, 404, nil)
@@ -116,6 +125,43 @@ func publishTests(t *testing.T, db *Store) {
 	if len(other) != 0 {
 		t.Fatal("cross-workspace list")
 	}
+	var avail publish.Availability
+	label := publish.Subdomain{Label: "sunset-pace"}
+	request("POST", "/v1/subdomains/check", a.Token, "", label, 200, &avail)
+	if !avail.Available {
+		t.Fatal("unused label should be available")
+	}
+	request("POST", appPath+"/subdomain", b.Token, "", label, 404, nil)
+	request("POST", appPath+"/subdomain", a.Token, "", label, 409, nil)
+	named := publish.Create{Name: "日落", Subdomain: label.Label}
+	request("POST", apps, b.Token, key+"-reserved", publish.Create{Name: "reserved", Subdomain: "hello"}, 400, nil)
+	var example publish.App
+	request("POST", apps, b.Token, key+"-alias", named, 201, &example)
+	request("POST", apps, b.Token, key+"-alias", named, 201, &again)
+	if example.Subdomain != label.Label || example.ID != again.ID {
+		t.Fatal("alias replay")
+	}
+	request("POST", apps, a.Token, key+"-duplicate", named, 409, nil)
+	request("POST", "/v1/subdomains/check", a.Token, "", label, 200, &avail)
+	if avail.Available {
+		t.Fatal("duplicate allowed")
+	}
+	t.Run("concurrent subdomain reservation", func(t *testing.T) {
+		start := make(chan struct{})
+		results := make(chan error, 2)
+		for i, token := range []string{a.Token, b.Token} {
+			go func() {
+				<-start
+				_, err := p.Create(ctx, token, fmt.Sprintf("%s-race-%d", key, i), publish.Create{Name: "Race", Subdomain: "one-name"})
+				results <- err
+			}()
+		}
+		close(start)
+		x, y := <-results, <-results
+		if !((x == nil && errors.Is(y, publish.ErrTaken)) || (y == nil && errors.Is(x, publish.ErrTaken))) {
+			t.Fatalf("want one winner and one conflict, got %v / %v", x, y)
+		}
+	})
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
 	w, err := z.Create("index.html")

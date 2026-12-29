@@ -1,0 +1,5 @@
+{
+  "id": "node", "version": 1, "kind": "web", "requires": ["package.json"],
+  "builder": "node", "dependencies": "npm", "runtimeImage": "node",
+  "entry": "package.json", "start": ["npm", "start"], "storage": true
+}

@@ -1,0 +1,5 @@
+{
+  "id": "static", "version": 1, "kind": "static", "requires": ["index.html"],
+  "builder": "node", "dependencies": "none", "runtimeImage": "node",
+  "entry": "index.html", "start": ["node", "/serve.cjs"]
+}

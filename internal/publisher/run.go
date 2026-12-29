@@ -100,7 +100,7 @@ func (p *Publisher) Process(ctx context.Context, j Job) (code string, failure er
 	if j.SQLite != "" {
 		defer func() {
 			if failure != nil && j.Previous != "" && j.Volume != "" {
-				if p.resume(j) != nil {
+				if p.resume(ctx, j) != nil {
 					slog.Warn("could not confirm previous writer recovery", "operation", j.Operation)
 				}
 			}
@@ -113,6 +113,9 @@ func (p *Publisher) Process(ctx context.Context, j Job) (code string, failure er
 		if err := p.restore(ctx, j, packet); err != nil {
 			return "MIGRATION_FAILED", err
 		}
+	}
+	if j.portable() {
+		j.Replicas = p.Swarm.StaticReplicas
 	}
 	t, err := p.Swarm.Start(ctx, j)
 	if err != nil {
@@ -159,11 +162,19 @@ func (p *Publisher) Process(ctx context.Context, j Job) (code string, failure er
 	if err = p.Queue.Trial(ctx, j); err != nil {
 		return "PUBLISH_FAILED", err
 	}
-	for range 3 {
-		if !p.probe(ctx, site, j, "") {
-			return "VERIFY_FAILED", errors.New("wrong live response")
+	// The first probe can arrive before a gateway installs the trial.
+	// Never commit without three consecutive matching responses.
+	good = 0
+	for attempt := 0; attempt < 12 && ctx.Err() == nil && good < 3; attempt++ {
+		if p.probe(ctx, site, j, "") {
+			good++
+		} else {
+			good = 0
 		}
 		time.Sleep(500 * time.Millisecond)
+	}
+	if good != 3 {
+		return "VERIFY_FAILED", errors.New("wrong live response")
 	}
 	if _, err = p.Swarm.Observe(ctx, j, t); err != nil {
 		return "VERIFY_FAILED", err

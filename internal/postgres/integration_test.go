@@ -67,6 +67,32 @@ func TestPlatform(t *testing.T) {
 	if t.Failed() {
 		return
 	}
+	t.Run("isolate blocked writers", func(t *testing.T) {
+		reads, err := Open(ctx, testDSN(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reads.Close()
+		for range db.pool.Config().MaxConns {
+			conn, err := db.pool.Acquire(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Release()
+		}
+		blocked, release := context.WithTimeout(ctx, 150*time.Millisecond)
+		defer release()
+		if db.Ready(blocked) == nil || !errors.Is(blocked.Err(), context.DeadlineExceeded) {
+			t.Fatal("shared pool did not saturate")
+		}
+		start := time.Now()
+		independent, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		if err := reads.Ready(independent); err != nil {
+			t.Fatal(err)
+		}
+		t.Log("all normal connections held, independent readiness", time.Since(start))
+	})
 	t.Run("constraints", func(t *testing.T) { constraints(t, ctx, db) })
 	t.Run("auth", func(t *testing.T) { loginTests(t, db) })
 	t.Run("invitations", func(t *testing.T) { invitationTests(t, db) })

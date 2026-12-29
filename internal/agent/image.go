@@ -41,59 +41,24 @@ func sandbox() (string, []string) {
 
 // Only the tar stream leaves the build. Script output never becomes a log or
 // a Docker command. The trusted supervisor recreates headers and image config.
-const script = `set -eu
-mkdir app
-cp -R /input/. app/
-cd app
-if [ "$1" != static ]; then
- npm ci --offline --no-audit --no-fund >/dev/null 2>&1
- npm run build --if-present >/dev/null 2>&1
-fi
-if [ "$1" = vite ]; then
- test -f dist/index.html
- cd dist
-elif [ "$1" = node ]; then
- npm prune --offline --omit=dev --ignore-scripts --no-audit --no-fund >/dev/null 2>&1
- # Only npm command links are translated inside the untrusted sandbox.
- # The supervisor still rejects every symlink in the output archive.
- node <<'BINLINKS'
-const fs = require("node:fs"), path = require("node:path");
-const modules = path.resolve("node_modules");
-function visit(dir) {
- for (const e of fs.readdirSync(dir, {withFileTypes:true})) {
-  const file = path.join(dir, e.name);
-  if (e.isDirectory()) { visit(file); continue; }
-  if (!e.isSymbolicLink() || path.basename(dir) !== ".bin") continue;
-  const dest = fs.readlinkSync(file);
-  if (!/^\.\.\/(?:@[a-zA-Z0-9_.-]+\/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+$/.test(dest)) continue;
-  const target = path.resolve(dir, dest);
-  if (!target.startsWith(modules + "/") || fs.realpathSync(target) !== target || !fs.statSync(target).isFile()) continue;
-  fs.unlinkSync(file);
-  fs.writeFileSync(file, '#!/bin/sh\nexec "$(dirname "$0")/' + dest + '" "$@"\n', {flag:"wx",mode:0o755});
- }
-}
-if (fs.existsSync(modules) && fs.lstatSync(modules).isDirectory()) visit(modules);
-BINLINKS
- rm -f package-lock.json
-fi
-tar cf - .`
-
+//
 //go:embed static.cjs
 var staticServer []byte
 
 func sanitize(input io.Reader, output io.Writer, runtime string, versions bool) error {
+	plugin, ok := build.PluginFor(runtime)
+	if !ok {
+		return failure
+	}
 	var assets *assetIndex
-	if versions && (runtime == "static" || runtime == "vite") {
+	if versions && plugin.Kind == "static" {
 		assets = &assetIndex{hashes: map[string]string{}, text: map[string][]byte{}, left: 32 << 20}
 	}
 	tr := tar.NewReader(io.LimitReader(input, 320<<20))
 	tw := tar.NewWriter(output)
 	remaining := int64(256 << 20)
 	seen := map[string]bool{}
-	entry := "index.html"
-	if runtime == "node" {
-		entry = "package.json"
-	}
+	entry := plugin.Entry
 	for count := 0; ; count++ {
 		h, err := tr.Next()
 		if err == io.EOF {
@@ -110,6 +75,9 @@ func sanitize(input io.Reader, output io.Writer, runtime string, versions bool) 
 			return failure
 		}
 		if strings.Count(n, "/") > 64 {
+			return failure
+		}
+		if plugin.Dependencies == "gomod" && (n != entry || h.Mode&0111 == 0 || h.Size == 0) {
 			return failure
 		}
 		seen[n] = true
@@ -129,7 +97,7 @@ func sanitize(input io.Reader, output io.Writer, runtime string, versions bool) 
 	if !seen[entry] {
 		return failure
 	}
-	if runtime != "node" {
+	if plugin.Kind == "static" {
 		if assets != nil {
 			if err := assets.finish(tw); err != nil {
 				return err
@@ -143,9 +111,25 @@ func sanitize(input io.Reader, output io.Writer, runtime string, versions bool) 
 }
 
 func compile(ctx context.Context, dir, runtime string, versions bool) string {
+	plugin, ok := build.PluginFor(runtime)
+	if !ok {
+		return "SOURCE_INVALID"
+	}
 	name, args := sandbox()
 	defer clean("rm", "-f", name)
-	cmd := docker(ctx, append(args, "-v", dir+"/src:/input:ro", "-v", dir+"/deps:/deps:ro", base, "sh", "-c", script, "build", runtime)...)
+	args = append(args, "-v", dir+"/src:/input:ro", "-v", dir+"/deps:/deps:ro", plugin.Builder, "sh", "-c", plugin.Script, "build")
+	if plugin.Dependencies == "gomod" {
+		raw, err := os.ReadFile(filepath.Join(dir, "src", build.GoTarget))
+		if err != nil && !os.IsNotExist(err) {
+			return "SOURCE_INVALID"
+		}
+		entry, err := build.GoEntry(raw, err == nil)
+		if err != nil {
+			return "SOURCE_INVALID"
+		}
+		args = append(args, entry)
+	}
+	cmd := docker(ctx, args...)
 	output, err := cmd.StdoutPipe()
 	if err != nil {
 		return "BUILD_FAILED"
@@ -177,11 +161,16 @@ func (a Agent) image(ctx context.Context, t build.Task, dir string) string {
 	// project-supplied instruction is interpreted on the host.
 	name := "dp-pack-" + strings.ToLower(rand.Text())
 	defer clean("rm", "-f", name)
-	command := []string{"node", "/serve.cjs"}
-	if t.Runtime == "node" {
-		command = []string{"npm", "start"}
+	plugin, ok := build.PluginFor(t.Runtime)
+	if !ok {
+		return "SOURCE_INVALID"
 	}
-	args := []string{"create", "--name", name, "--pull=never", "--user=1000:1000", "--workdir=/app", "-e", "PORT=8080", "-e", "HOME=/tmp", "-e", "NODE_ENV=production", base}
+	args := []string{"create", "--name", name, "--pull=never", "--user=1000:1000", "--workdir=/app", "-e", "PORT=8080", "-e", "HOME=/tmp"}
+	if plugin.RuntimeImage == build.NodeImage {
+		args = append(args, "-e", "NODE_ENV=production")
+	}
+	args = append(args, plugin.RuntimeImage)
+	command := plugin.Start
 	if docker(ctx, append(args, command...)...).Run() != nil {
 		return "OUTPUT_INVALID"
 	}

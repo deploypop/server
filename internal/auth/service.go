@@ -50,6 +50,7 @@ type Service struct {
 	operator  string
 	local     Sender
 	mailLimit int
+	signup    bool
 }
 
 func New(db DB, key [32]byte, sender Sender) *Service {
@@ -303,8 +304,11 @@ func (s *Service) Login(ctx context.Context, in Verify, source string) (Login, e
 		if tag.RowsAffected() != 1 {
 			return ErrDenied
 		}
+		if err = s.enroll(ctx, tx, email, in.ID); err != nil {
+			return err
+		}
 		out, err = createSession(ctx, tx, email, in.Device)
-		if err == nil && out.Token != "" && s.RequiresInvitation(email) {
+		if err == nil && out.Token != "" && s.HostedCreator(email) {
 			out.AppQuota, err = appquota.Current(ctx, tx, out.WorkspaceID)
 			if err != nil {
 				return err

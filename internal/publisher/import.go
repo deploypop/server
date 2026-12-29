@@ -14,9 +14,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/deploypop/server/internal/build"
+	"github.com/deploypop/server/internal/platform"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -193,11 +195,21 @@ func (s Swarm) restoreFiles(ctx context.Context, j Job, b *snapshot) error {
 }
 
 func (s Swarm) helper(ctx context.Context, network string, input io.Reader, args ...string) ([]byte, error) {
+	if _, ok := ctx.Value(guardKey{}).(platform.FencedDB); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 12*time.Second)
+		defer cancel()
+	}
 	var flags []string
 	if s.WorkerContext != "" {
 		flags = append(flags, "--context", s.WorkerContext)
 	}
 	flags = append(flags, "run", "--rm", "-i", "--pull=never", "--network", network, "--user=1000:1000", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=768m", "--pids-limit=64", "--log-driver=none")
+	unlock, lockErr := commandLock(ctx)
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	defer unlock()
 	cmd := exec.CommandContext(ctx, "docker", append(flags, args...)...)
 	cmd.Stdin = input
 	stdout, err := cmd.StdoutPipe()

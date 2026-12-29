@@ -15,8 +15,49 @@ func registerUpload(m *http.ServeMux, s *publish.Service) {
 		}
 		return s.Create(r.Context(), bearer(r), r.Header.Get("Idempotency-Key"), in)
 	})
+	route(m, "POST /v1/subdomains/check", 200, func(r *http.Request) (any, error) {
+		var in publish.Subdomain
+		if !body(r, &in) {
+			return nil, auth.ErrInvalid
+		}
+		return s.Available(r.Context(), bearer(r), in)
+	})
+	route(m, "POST /v1/apps/{app}/subdomain", 200, func(r *http.Request) (any, error) {
+		var in publish.Subdomain
+		if !body(r, &in) {
+			return nil, auth.ErrInvalid
+		}
+		return s.Claim(r.Context(), bearer(r), r.PathValue("app"), in)
+	})
 	route(m, "GET /v1/apps", 200, func(r *http.Request) (any, error) { return s.List(r.Context(), bearer(r)) })
 	route(m, "GET /v1/apps/{app}", 200, func(r *http.Request) (any, error) { return s.Get(r.Context(), bearer(r), r.PathValue("app")) })
+	route(m, "GET /v1/apps/{app}/domain", 200, func(r *http.Request) (any, error) {
+		return s.Domain(r.Context(), bearer(r), r.PathValue("app"), publish.DomainChange{})
+	})
+	route(m, "POST /v1/apps/{app}/domain", 200, func(r *http.Request) (any, error) {
+		var in publish.DomainChange
+		if !body(r, &in) || in.Action == "" {
+			return nil, auth.ErrInvalid
+		}
+		return s.Domain(r.Context(), bearer(r), r.PathValue("app"), in)
+	})
+	route(m, "POST /v1/apps/{app}/availability", 200, func(r *http.Request) (any, error) {
+		var in publish.AvailabilityChange
+		if !body(r, &in) {
+			return nil, auth.ErrInvalid
+		}
+		return s.SetAvailability(r.Context(), bearer(r), r.PathValue("app"), in)
+	})
+	route(m, "POST /v1/apps/{app}/delete", 200, func(r *http.Request) (any, error) {
+		var in publish.DeleteRequest
+		if !body(r, &in) {
+			return nil, auth.ErrInvalid
+		}
+		return s.Delete(r.Context(), bearer(r), r.PathValue("app"), in)
+	})
+	route(m, "GET /v1/apps/{app}/analytics", 200, func(r *http.Request) (any, error) {
+		return s.Analytics(r.Context(), bearer(r), r.PathValue("app"))
+	})
 	for _, name := range []string{"runtime", "logs"} {
 		route(m, "GET /v1/apps/{app}/"+name, 200, func(r *http.Request) (any, error) {
 			return s.Runtime(r.Context(), bearer(r), r.PathValue("app"), name == "logs")

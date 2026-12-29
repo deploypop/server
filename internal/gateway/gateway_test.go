@@ -38,7 +38,7 @@ func TestProxyBindsEvidenceToRoute(t *testing.T) {
 		header.Add(Version, "spoof")
 		header.Add(Image, "spoof")
 		return &http.Response{StatusCode: 200, Header: header, Body: io.NopCloser(strings.NewReader("quote"))}, nil
-	}))
+	}), nil)
 	request := func(name string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", "/quote?n=12", nil)
 		r.Host = name

@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-var objectName = regexp.MustCompile("^[a-zA-Z2-7]{26}\\.zip$")
+var objectName = regexp.MustCompile("^[a-zA-Z2-7]{26}[.]zip$")
 
 func (s *Service) Maintain(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Minute)
@@ -32,12 +32,23 @@ func (s *Service) Maintain(ctx context.Context) {
 // Only generated object names in the dedicated store are eligible. Snapshot
 // directory entries before reading references so new uploads cannot be swept.
 func (s *Service) Sweep(ctx context.Context) error {
-	entries, err := os.ReadDir(s.root)
-	if err != nil {
-		return err
+	snapshots := map[string][]os.DirEntry{}
+	for _, dir := range s.stores() {
+		if !s.current(dir) {
+			return ErrConflict
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		snapshots[dir] = entries
 	}
 	live := make(map[string]bool)
-	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE app_traffic SET slots=NULL
+     WHERE slots IS NOT NULL AND day < (now() AT TIME ZONE 'Asia/Hong_Kong')::date-6`); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE runtime_snapshots SET lines=NULL,logs_at=NULL
     WHERE logs_at <= now()-interval '24 hours'`); err != nil {
 			return err
@@ -80,13 +91,18 @@ func (s *Service) Sweep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
-		k := entry.Name()
-		if !objectName.MatchString(k) && !(len(k) == 43 && validID.MatchString(k[:36]) && k[36:] == ".import") || live[k] || !entry.Type().IsRegular() {
-			continue
+	for dir, entries := range snapshots {
+		if !s.current(dir) {
+			return ErrConflict
 		}
-		if err := os.Remove(filepath.Join(s.root, k)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+		for _, entry := range entries {
+			k := entry.Name()
+			if !objectName.MatchString(k) && !(len(k) == 43 && validID.MatchString(k[:36]) && k[36:] == ".import") || live[k] || !entry.Type().IsRegular() {
+				continue
+			}
+			if err := os.Remove(filepath.Join(dir, k)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
 		}
 	}
 	return nil

@@ -24,7 +24,7 @@ func TestPrivateCertificatePermission(t *testing.T) {
 		if key != "" {
 			t.Fatal("unexpected probe")
 		}
-		if app != id {
+		if app != id && app != "sunset-pace" && app != "shop.example.org" {
 			return gateway.Route{}, errors.New("inactive")
 		}
 		return gateway.Route{Release: "live"}, nil
@@ -37,7 +37,7 @@ func TestPrivateCertificatePermission(t *testing.T) {
 		domain string
 		status int
 	}{
-		{api, 204}, {site, 204}, {"", 403}, {"*." + suffix, 403}, {site + ".other", 403}, {"extra." + site, 403},
+		{api, 204}, {"shop.example.org", 204}, {"unknown.example.org", 403}, {site, 204}, {"sunset-pace." + suffix, 204}, {"not-claimed." + suffix, 403}, {"hello." + suffix, 403}, {"", 403}, {"*." + suffix, 403}, {site + ".other", 403}, {"extra." + site, 403},
 		{strings.ReplaceAll(id, "a", "b") + "." + suffix, 403}, {api + "&domain=" + site, 403},
 	} {
 		w := httptest.NewRecorder()
@@ -46,7 +46,7 @@ func TestPrivateCertificatePermission(t *testing.T) {
 			t.Fatalf("%q: %d", tc.domain, w.Code)
 		}
 	}
-	if calls != 2 {
+	if calls != 6 {
 		t.Fatal("unexpected route lookups", calls)
 	}
 	for _, host := range []string{"", suffix, "api." + suffix, "*.example.test", "bad/path"} {
@@ -109,5 +109,26 @@ func TestManagedMailFailsClosed(t *testing.T) {
 	t.Setenv("DEPLOYPOP_SMTP_ADDR", "smtp.example.test:465")
 	if _, err := authentication(nil, addr); err == nil {
 		t.Fatal("ambiguous transport")
+	}
+}
+
+func TestSignupMode(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DEPLOYPOP_DEV_MAIL_DIR", dir)
+	for _, v := range []string{"open", "invite", "", "unknown"} {
+		t.Setenv("DEPLOYPOP_SIGNUP", v)
+		s, err := authentication(nil, "127.0.0.1:8080")
+		if v == "unknown" {
+			if err == nil {
+				t.Fatal("unknown signup mode")
+			}
+			continue
+		}
+		if err != nil || s.HostedCreator("new@example.test") != (v == "open") {
+			t.Fatal(v, err)
+		}
 	}
 }

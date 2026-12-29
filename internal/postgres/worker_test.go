@@ -17,6 +17,7 @@ import (
 
 	"github.com/deploypop/server/internal/auth"
 	"github.com/deploypop/server/internal/build"
+	"github.com/deploypop/server/internal/gateway"
 	"github.com/deploypop/server/internal/publish"
 	"github.com/deploypop/server/internal/publisher"
 )
@@ -60,6 +61,7 @@ func workerTests(t *testing.T, db *Store, s *publish.Service, token string, in p
 		t.Helper()
 		b, _ := json.Marshal(body)
 		req := httptest.NewRequest("POST", "/"+path, bytes.NewReader(b))
+		req.Header.Set("X-Deploypop-Plugins", strings.Join(build.Revisions(), ","))
 		if want != 401 {
 			req.Header.Set("Authorization", "Bearer "+cfg.Token)
 		}
@@ -78,6 +80,20 @@ func workerTests(t *testing.T, db *Store, s *publish.Service, token string, in p
 		return task
 	}
 	call("claim", build.Result{}, 401)
+	unknown := httptest.NewRequest("POST", "/claim", nil)
+	unknown.Header.Set("Authorization", "Bearer "+cfg.Token)
+	unknown.Header.Set("X-Deploypop-Plugins", strings.Repeat("0", 64))
+	skipped := httptest.NewRecorder()
+	h.ServeHTTP(skipped, unknown)
+	if skipped.Code != 204 {
+		t.Fatal("wrong worker took a pinned job", skipped.Code)
+	}
+	unknown.Header.Del("X-Deploypop-Plugins")
+	skipped = httptest.NewRecorder()
+	h.ServeHTTP(skipped, unknown)
+	if skipped.Code != 204 {
+		t.Fatal("legacy worker took pinned job")
+	}
 	first := claim()
 	res := build.Result{Lease: first.Lease}
 	call("claim", build.Result{}, 204)
@@ -196,6 +212,51 @@ func workerTests(t *testing.T, db *Store, s *publish.Service, token string, in p
 			forged.SQLite = "other.db"
 			if _, err = q.Reserve(ctx, &forged, "cluster", "worker"); err == nil {
 				t.Fatal("changed leased filename")
+			}
+			if i == 1 {
+				protect := func(op string) error {
+					_, err := db.pool.Exec(ctx, "INSERT INTO protected_volumes(service_id,operation_id,fs_uuid) VALUES($1,$2,gen_random_uuid())", job.Service, op)
+					return err
+				}
+				if protect(job.Operation) == nil {
+					t.Fatal("protected an unverified writer")
+				}
+				v := publisher.Target{ID: "test-" + job.Operation, Cluster: "cluster", Network: "network", IP: "10.0.0.10", Task: "task", Version: 1}
+				must(q.Accepted(ctx, job, v))
+				must(q.Preview(ctx, job, v))
+				must(q.Trial(ctx, job))
+				must(q.Verified(ctx, job, v, "https://sqlite.invalid", "sqlite.invalid"))
+				must(protect(job.Operation))
+				var volume string
+				var dest gateway.Route
+				must(db.pool.QueryRow(ctx, "SELECT manifest->>'volume',manifest->'route' FROM protected_release WHERE service_id=$1", job.Service).Scan(&volume, &dest))
+				if volume != job.Volume || dest.App != a.ID || dest.Operation != job.Operation || dest.Digest != job.Digest || dest.IP != v.IP || dest.Release != job.Release {
+					t.Fatal("wrong protected route")
+				}
+				for _, statement := range []string{
+					"UPDATE services SET generation=generation+1 WHERE id=$1",
+					"UPDATE service_storage SET node_id='other' WHERE service_id=$1",
+					"INSERT INTO jobs(service_id,kind,dedupe_key,state,expected_generation) VALUES ($1,'wake','blocked','queued',0)",
+				} {
+					if _, err := db.pool.Exec(ctx, statement, job.Service); err == nil || !strings.Contains(err.Error(), "storage supervisor") {
+						t.Fatal("legacy mutation not fenced", err)
+					}
+				}
+				watches, err := q.Watches(ctx, "cluster")
+				must(err)
+				for _, watch := range watches {
+					if watch.Service == job.Service {
+						t.Fatal("legacy monitor still owns service")
+					}
+				}
+				table, err := s.RoutingTable(ctx, db, "apps.example.com")
+				must(err)
+				if entries := table.Routes[job.App]; len(entries) != 1 || entries[0].Operation != job.Operation || !entries[0].Durable {
+					t.Fatal("lost verified route")
+				}
+				_, err = db.pool.Exec(ctx, "DELETE FROM protected_volumes WHERE service_id=$1", job.Service)
+				must(err)
+				continue
 			}
 			must(q.Failed(job, "START_FAILED"))
 			if err = q.Initialized(ctx, job); err == nil {
