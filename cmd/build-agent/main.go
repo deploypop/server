@@ -22,7 +22,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	a := agent.Agent{GoProxy: os.Getenv("DEPLOYPOP_GO_PROXY"), AssetApp: os.Getenv("DEPLOYPOP_ASSET_APP"), Config: cfg, Address: os.Getenv("DEPLOYPOP_AGENT_ADDR"), Root: os.Getenv("DEPLOYPOP_BUILD_DIR")}
+	proxy, err := moduleProxy(hostedProfile, os.Getenv("DEPLOYPOP_GO_PROXY"), len(os.Args) > 1)
+	if err != nil {
+		log.Fatal(err)
+	}
+	a := agent.Agent{GoProxy: proxy, AssetApp: os.Getenv("DEPLOYPOP_ASSET_APP"), Config: cfg, Address: os.Getenv("DEPLOYPOP_AGENT_ADDR"), Root: os.Getenv("DEPLOYPOP_BUILD_DIR")}
 	if len(os.Args) > 1 {
 		if len(os.Args) != 3 || os.Args[1] != "platform" {
 			log.Fatal("expected platform ROLE")

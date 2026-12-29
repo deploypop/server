@@ -152,3 +152,49 @@ class TestSwitch(unittest.TestCase):
         with self.c.lock(), self.assertRaisesRegex(RuntimeError, "no previous"):
             self.c.recover(previous=True)
         self.assertEqual(self.host.live, "one")
+
+
+class SignedBuilderSwitch(unittest.TestCase):
+    def test_profile_change_is_bound_to_signed_executable_and_rollback(self):
+        from bundle import ROLES, run
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            key = home / "test-key"
+            run("openssl", "genpkey", "-algorithm", "ed25519", "-out", key)
+            run("openssl", "pkey", "-in", key, "-pubout", "-out", home / "platform.pub")
+
+            def signed(name, parent, generation, builder):
+                folder = home / "bundles" / name
+                folder.mkdir(parents=True)
+                roles = {}
+                for role in ROLES:
+                    artifact = folder / role
+                    artifact.write_bytes(builder if role == "build-agent" else role.encode())
+                    roles[role] = {"sha256": digest(artifact)}
+                plan = dict(format=1, generation=generation, parent=parent, roles=roles,
+                            history=["same"], architecture=os.uname().machine, config="fixed")
+                manifest = folder / MANIFEST
+                manifest.write_text(json.dumps(plan, sort_keys=True))
+                run("openssl", "pkeyutl", "-sign", "-rawin", "-inkey", key,
+                    "-in", manifest, "-out", folder / "signature")
+                return digest(manifest)
+
+            host = Host()
+            c = Supervisor(home, host)
+            before = signed("offline", EMPTY, 1, b"offline builder")
+            c.apply("offline")
+            signed("hosted", before, 2, b"hosted builder")
+            artifact = home / "bundles" / "hosted" / "build-agent"
+            artifact.write_bytes(b"unapproved builder")
+            with self.assertRaisesRegex(RuntimeError, "damaged artifact"):
+                c.apply("hosted")
+            self.assertEqual(host.live, "offline")
+            artifact.write_bytes(b"hosted builder")
+            c.apply("hosted")
+            self.assertEqual(host.live, "hosted")
+            with c.lock():
+                self.assertEqual(c.load(c.state["previous"])[1]["config"], "fixed")
+                c.recover(previous=True)
+                self.assertEqual(c.state["active"]["digest"], before)
+            self.assertEqual(host.live, "offline")
