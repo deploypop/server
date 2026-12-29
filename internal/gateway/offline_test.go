@@ -32,7 +32,7 @@ func TestOfflineLifetime(t *testing.T) {
 	const head = "bb111111-1111-2222-3333-444444444444"
 	const shop = "shop.example.org"
 	now := time.Now().UTC()
-	path := t.TempDir() + "/table"
+	path := privateCacheDir(t) + "/table"
 	input := path + ".input"
 	must := func(err error) {
 		t.Helper()

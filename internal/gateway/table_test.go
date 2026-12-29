@@ -12,9 +12,18 @@ import (
 	"time"
 )
 
+func privateCacheDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestDurableRoutes(t *testing.T) {
 	pub, key, _ := ed25519.GenerateKey(nil)
-	path := t.TempDir() + "/routes"
+	path := privateCacheDir(t) + "/routes"
 	const suffix = "apps.example.com"
 	const app = "aaaaaaaa-1111-2222-3333-444444444444"
 	const candidate = "cccccccc-1111-2222-3333-444444444444"
@@ -98,7 +107,7 @@ func TestDurableRoutes(t *testing.T) {
 
 func TestUpstreamFailureNeverReplacesCache(t *testing.T) {
 	pub, key, _ := ed25519.GenerateKey(nil)
-	c, err := OpenCache("apps.example.com", t.TempDir()+"/routes", pub)
+	c, err := OpenCache("apps.example.com", privateCacheDir(t)+"/routes", pub)
 	if err != nil {
 		t.Fatal(err)
 	}
