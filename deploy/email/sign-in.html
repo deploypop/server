@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="format-detection" content="telephone=no,date=no,address=no,email=no">
+<title>DeployPop 登录验证码 / Sign-in code</title>
+<style>
+@media only screen and (min-width:481px) {
+ .canvas{padding:36px 14px!important}
+ .pad{padding:36px 38px 32px!important}
+ .digits{font-size:40px!important;letter-spacing:5px!important;padding-left:5px!important}
+ .title{font-size:27px!important}
+}
+</style>
+</head>
+<body style="margin:0;padding:0;background:#f8f5ef;color:#211c19;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,'PingFang SC','Microsoft YaHei',sans-serif">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">验证码 5 分钟内有效，请勿转发。 Your code expires in 5 minutes.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f8f5ef">
+<tr><td align="center" class="canvas" style="padding:18px 10px">
+<!--[if mso]><table role="presentation" width="500" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="max-width:500px;background:#fff;border:1px solid #e9e2d8;border-radius:22px">
+<tr><td class="pad" align="center" style="padding:28px 19px 26px">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center">
+<tr><td width="43" valign="middle"><img width="34" height="34" alt="" src="https://hello.apps.deploypop.com/logo.png" style="display:block;border:0;border-radius:10px"></td>
+<td style="font-family:Arial,sans-serif;font-size:23px;line-height:34px;letter-spacing:-1px;font-weight:bold;color:#1d1916">DeployPop</td></tr>
+</table>
+<h1 class="title" style="font-size:24px;line-height:36px;font-weight:700;margin:30px 0 2px;color:#1d1916">登录验证码</h1>
+<p lang="en" style="font-size:15px;line-height:22px;margin:0 0 21px;color:#70675f">Your sign-in code</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#fff2e8" style="border:1px solid #ffddc4;border-radius:15px;background:#fff2e8">
+<tr><td align="center" style="padding:19px 0 16px">
+<div class="digits" dir="ltr" style="font-family:Menlo,Consolas,'Courier New',monospace;font-size:31px;line-height:50px;font-weight:bold;color:#241c16;letter-spacing:3px;padding-left:3px;white-space:nowrap;user-select:all">{{code}}</div>
+<div style="color:#a4340b;font-size:13px;line-height:22px;margin-top:4px;font-weight:600">5 分钟内有效 &nbsp;·&nbsp; <span lang="en">Valid for 5 minutes</span></div>
+</td></tr></table>
+<p style="margin:23px 0 6px;font-size:15px;line-height:25px;color:#362f2b">请在原网页或终端输入验证码。<br>请勿向任何人透露此码。</p>
+<p lang="en" style="margin:0;font-size:14px;line-height:21px;color:#655e57">Enter this code where you started signing in.<br>Never share it with anyone.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-top:24px">
+<tr><td align="center" style="border-top:1px solid #eee7df;padding-top:18px;color:#746b64;font-size:13px;line-height:21px">
+如果不是你本人操作，请忽略这封邮件。<br><span lang="en">Not you? Ignore this email.</span>
+</td></tr></table>
+</td></tr></table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr></table>
+</body></html>

@@ -1,0 +1,7 @@
+DeployPop 登录验证码 / Sign-in code
+
+{{code}}
+
+5 分钟内有效。请回到发起登录的网页或终端输入验证码。请勿向任何人透露此码。如果不是你本人操作，请忽略这封邮件。
+
+Valid for 5 minutes. Enter the code on the page or in the terminal where you started signing in. Never share this code. If you didn’t request a code, you can ignore this email.

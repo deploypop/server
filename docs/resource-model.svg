@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1774" viewBox="0 0 1100 1774" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="2855" viewBox="0 0 1100 2855" role="img" aria-labelledby="title desc">
 <title id="title">DeployPop · 应用归属与发布记录</title>
-<desc id="desc">同一工作区里的两个工具各有独立的服务。询价工具的第二版构建失败，第一版仍为已验证版本。运行状态和日志取自已验收版本，重启不会新增发布。询价工具按服务保留 SQLite 和附件。工时工具为静态站。</desc>
-<rect width="1100" height="1774" fill="white"/>
+<desc id="desc">同一工作区里的两个工具各有独立的服务。询价工具的第二版构建失败，第一版仍为已验证版本。运行状态和日志取自已验收版本，重启不会新增发布。询价工具按服务保留 SQLite 和附件。工时工具为静态站。每个已发布应用可绑定一个独立域名，定期复验 DNS，解绑或删除后关停独立域名路由。应用按香港日期汇总浏览量和设备分布。</desc>
+<rect width="1100" height="2855" fill="white"/>
 <style>
 text {font:21px 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif; fill:#111}
 .heading {font-size:27px;font-weight:700}
@@ -19,7 +19,7 @@ rect.box,path {stroke:#111;stroke-width:2;fill:none}
 <text x="150" y="351">询价工具　App · Node.js</text>
 <path d="M174 369V425H219"/>
 <text x="233" y="432">主站　Web Service</text>
-<text class="sub" x="233" y="465">production · 原域名</text>
+<text class="sub" x="233" y="465">原址 · 自选名称 · 独立域名</text>
 <text class="sub" x="233" y="496">运行目标由服务端绑定</text>
 <path d="M494 427H563" stroke-dasharray="6 6"/>
 <rect class="box" x="580" y="111" width="475" height="187" rx="6"/>
@@ -33,7 +33,7 @@ rect.box,path {stroke:#111;stroke-width:2;fill:none}
 <text x="671" y="434">Job 记录失败原因</text>
 <text class="sub" x="671" y="479">未提交执行，无 Deployment</text>
 <path d="M38 556H1064"/>
-<text x="40" y="604">应用 ID 和域名保留，业务数据独立管理。</text>
+<text x="40" y="604">自选名称不转让。独立域名验证后可解绑。</text>
 <text x="580" y="604">最近尝试 v2　／　已验证 v1</text>
 <text class="sub" x="580" y="642">运行观测 v1　／　退出码 42 → 恢复在线</text>
 <path d="M38 673H1064"/>
@@ -49,12 +49,12 @@ rect.box,path {stroke:#111;stroke-width:2;fill:none}
 <text x="190" y="960" class="sub">本机快照与附件 → 单独上传 → 写入新库和服务卷 → 内容校验 → 启动候选</text>
 <text x="190" y="1003" class="sub">导入记录随逻辑服务保留。更新与回滚复用原数据，导入中断后禁止重复写入。</text>
 <path d="M38 1044H1064"/>
-<text x="40" y="1092" class="heading">公网内测</text>
-<text x="190" y="1090" class="sub">受邀创作者 → CLI 发布 → 已验收应用 → HTTPS 原址 → 访客打开</text>
+<text x="40" y="1092" class="heading">公网发布</text>
+<text x="190" y="1090" class="sub">创作者 → CLI 发布 → 已验收应用 → HTTPS 原址 → 访客打开</text>
 <text x="190" y="1133" class="sub">仅为有效应用路由签发证书。客户端核对公网响应中的版本和镜像摘要后给出分享链接。</text>
 <path d="M38 1162H1064"/>
-<text x="40" y="1210" class="heading">内测邀请</text>
-<text x="190" y="1208" class="sub">管理员授权邮箱 → 创作者运行 deploy → 收取验证码 → 登录个人工作区 → 确认发布</text>
+<text x="40" y="1210" class="heading">自助注册</text>
+<text x="190" y="1208" class="sub">官网、CLI 或 Skill → 验证邮箱 → 创建或复用个人工作区 → 确认公开</text>
 <text x="190" y="1251" class="sub">有效会话免重复收信。撤销资格会吊销设备会话，原有服务与访问地址保留。</text>
 <path d="M38 1284H1064"/>
 <text x="40" y="1332" class="heading">静态资源</text>
@@ -65,11 +65,47 @@ rect.box,path {stroke:#111;stroke-width:2;fill:none}
 <text x="190" y="1452" class="sub">独立进程 → 检查已验收版本 → 对比公开资源 → 向专用 CDN 域名提交变更 → 复查任务</text>
 <text x="190" y="1493" class="sub">试点按应用隔离。预热失败不改变发布状态，任务完成后还需实测节点命中。</text>
 <path d="M38 1531H1064"/>
-<text x="40" y="1579" class="heading">本地验证</text>
-<text x="190" y="1577" class="sub">受邀用户 → 个人工作区 → 最多 11 个应用 ID。静态目录与 Vite 共 10 个，Node.js 共 1 个。</text>
+<text x="40" y="1579" class="heading">免费名额</text>
+<text x="190" y="1577" class="sub">免费账号 → 个人工作区 → 最多 11 个应用 ID。静态目录与 Vite 共 10 个，后端共 1 个。</text>
 <text x="190" y="1618" class="sub">有库与无库后端共用名额。同类更新不重复计数，跨类发布和回滚先检查目标名额。</text>
-<path d="M40 1659 H1060"/>
-<text x="40" y="1703" class="heading">平台发布</text>
-<text x="190" y="1701" class="sub">管理员 CLI → 管理机接管 → 独立构建机 → 签名审核 → 还原验证 → 切换与验收</text>
-<text x="190" y="1740" class="sub">三机接管与升级已验证，回退经隔离验证。仓库认证留在构建机，运行机只读核对。</text>
+<path d="M38 1656H1064"/>
+<text x="40" y="1704" class="heading">访问统计</text>
+<text x="190" y="1702" class="sub">已验收的应用 → 两个网址共用应用 ID → 每日浏览量、设备分布与访客估算 → 工作区成员</text>
+<text x="190" y="1743" class="sub">香港时间分日，保留最近七天的去重位图。版本变化不清空累计浏览量。托管服务已启用。</text>
+<path d="M38 1780H1064"/>
+<text x="40" y="1828" class="heading">删除应用</text>
+<text x="190" y="1826" class="sub">所有者确认 → 锁定应用及工作区用量 → 停止路由并释放名额 → 后台核对绑定并清理</text>
+<text x="190" y="1867" class="sub">持久数据须单独确认。旧子域名不转让，清理失败重试。保留身份及审计记录。</text>
+<path d="M38 1904H1064"/>
+<text x="40" y="1952" class="heading">暂时下线</text>
+<text x="190" y="1950" class="sub">关闭两个地址 → 停止网页进程 → 保留版本、数据及名额 → 作者申请恢复</text>
+<text x="190" y="1991" class="sub">恢复原服务并核验版本与入口。检查通过才开放访问，失败仍关闭，可重试。</text>
+<path d="M40 2032 H1060"/>
+<text x="40" y="2076" class="heading">本地验证</text>
+<text x="190" y="2074" class="sub">发布记录 → 固定插件摘要 → 匹配的构建器 → 镜像摘要 → 通过网关验证</text>
+<text x="190" y="2113" class="sub">示例　Go 更新后回滚，复用首版镜像。服务与名额保持不变，无需重新编译。</text>
+<path d="M40 2150 H1060"/>
+<text x="40" y="2194" class="heading">平台升级</text>
+<text x="190" y="2192" class="sub">三机演练　存量核对 → 现役版本构建 → 签名交接 → 连续两轮发布验收</text>
+<text x="190" y="2231" class="sub">升级中断 → 核对迁移记录 → 启动匹配的回退版。用户应用和数据独立保留。</text>
+<path d="M40 2268 H1060"/>
+<text x="40" y="2312" class="heading">节点池</text>
+<text x="190" y="2310" class="sub">本地原型　构建按节点领单，发布器按服务绑定运行节点。租户不能指定机器。</text>
+<text x="190" y="2349" class="sub">暂停 → 封存 SQLite → 更换节点 → 原址验收。应用、服务和发布记录保留。</text>
+<path d="M40 2386 H1060"/>
+<text x="40" y="2430" class="heading">管理双机</text>
+<text x="190" y="2428" class="sub">本地原型　入口进程互备，旧连接排空后再回收。可选双写源码，读取核验摘要。</text>
+<text x="190" y="2467" class="sub">原主隔离 → 校验同步回放 → 提升备库 → 重建只读副本 → 核验新时间线。</text>
+<path d="M40 2504 H1060"/>
+<text x="40" y="2548" class="heading">访客请求</text>
+<text x="190" y="2546" class="sub">任一健康网关 → 本地签名路由 → 应用服务。管理失联时，已验收网站从本机恢复路由。</text>
+<text x="190" y="2585" class="sub">纯静态镜像可跨机部署多个副本。带本地数据的应用仍为单写，迁移前须核实原主停写。</text>
+<path d="M40 2622 H1060"/>
+<text x="40" y="2666" class="heading">复制卷</text>
+<text x="190" y="2664" class="sub">隔离验证　显式交接后，逻辑服务 → 已验收操作和文件系统 → 多数副本授权单主挂载。</text>
+<text x="190" y="2703" class="sub">签名路由 → 双向认证 → 当前写入方。失去多数时停写，旧节点追平后再参与接管。</text>
+<path d="M40 2740 H1060"/>
+<text x="40" y="2784" class="heading">平台发布</text>
+<text x="190" y="2782" class="sub">管理员 CLI → 管理机接管 → 独立构建机 → 签名审核 → 还原验证 → 切换与验收</text>
+<text x="190" y="2821" class="sub">三机接管与升级已验证，回退经隔离验证。仓库认证留在构建机，运行机只读核对。</text>
 </svg>
