@@ -10,7 +10,8 @@
 		}
 	}
 	on_demand_tls {
-		ask http://127.0.0.1:18081/internal/tls
+		# Use 19443 only with a local signed gateway.
+		ask http://127.0.0.1:{$DEPLOYPOP_TLS_POLICY_PORT:18081}/internal/tls
 	}
 }
 
@@ -38,8 +39,13 @@ https:// {
 		}
 	}
 
-	@apps host *.{$DEPLOYPOP_SITE_SUFFIX}
-	handle @apps {
+	@apiHost host {$DEPLOYPOP_PUBLIC_API_HOST}
+	handle @apiHost {
+		respond 404
+	}
+
+	# Only the private router can authorize a custom hostname.
+	handle {
 		reverse_proxy https://127.0.0.1:18443 {
 			header_up Host {host}
 			header_up -X-Deploypop-Probe
@@ -48,9 +54,5 @@ https:// {
 				tls_trust_pool file {$DEPLOYPOP_GATEWAY_CA}
 			}
 		}
-	}
-
-	handle {
-		respond 404
 	}
 }
