@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1100" height="2855" viewBox="0 0 1100 2855" role="img" aria-labelledby="title desc">
 <title id="title">DeployPop · 应用归属与发布记录</title>
-<desc id="desc">同一工作区里的两个工具各有独立的服务。询价工具的第二版构建失败，第一版仍为已验证版本。运行状态和日志取自已验收版本，重启不会新增发布。询价工具按服务保留 SQLite 和附件。工时工具为静态站。每个已发布应用可绑定一个独立域名，定期复验 DNS，解绑或删除后关停独立域名路由。应用按香港日期汇总浏览量和设备分布。</desc>
+<desc id="desc">首次 Google 登录可凭可信邮箱进入尚未绑定 Google 的原账号，仍需校验成员权限。同一工作区里的两个工具各有独立的服务。询价工具的第二版构建失败，第一版仍为已验证版本。运行状态和日志取自已验收版本，重启不会新增发布。询价工具按服务保留 SQLite 和附件。工时工具为静态站。每个已发布应用可绑定一个独立域名，定期复验 DNS，解绑或删除后关停独立域名路由。应用按香港日期汇总浏览量和设备分布。</desc>
 <rect width="1100" height="2855" fill="white"/>
 <style>
 text {font:21px 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif; fill:#111}
@@ -13,7 +13,7 @@ rect.box,path {stroke:#111;stroke-width:2;fill:none}
 <path d="M538 26V646 M38 78H1064"/>
 <rect class="box" x="40" y="111" width="453" height="82" rx="6"/>
 <text x="62" y="146">个人工作区　Workspace</text>
-<text class="sub" x="62" y="176">邮箱或已绑定身份 → 同一用户 → 校验成员权限</text>
+<text class="sub" x="62" y="176">邮箱或第三方登录 → 同一用户 → 校验成员权限</text>
 <path d="M87 193V345H135 M87 245H135"/>
 <text x="150" y="251">工时工具　App · 静态</text>
 <text x="150" y="351">询价工具　App · Node.js</text>

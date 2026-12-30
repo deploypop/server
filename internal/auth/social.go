@@ -52,16 +52,22 @@ func (s *Service) social(ctx context.Context, who external, link bool) (SocialRe
 		if !fresh && link {
 			return ErrDenied
 		}
+		newOnly := fresh
 		if fresh {
 			email = who.email
-			var exists bool
+			// identify only accepts Google-verified Gmail or Workspace addresses.
+			// A different subject may never replace a prior Google binding.
+			var exists, bound bool
 			if email != "" {
-				if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM users WHERE email_key=$1)", email).Scan(&exists); err != nil {
+				err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM users WHERE email_key=$1),
+                    EXISTS(SELECT FROM users u JOIN login_identities i ON i.user_id=u.id
+                           WHERE u.email_key=$1 AND i.provider=$2)`, email, who.provider).Scan(&exists, &bound)
+				if err != nil {
 					return err
 				}
 			}
-			// Only an independent email challenge can link an existing account.
-			if link || exists || email == "" || email == s.operator || s.HostedCreator(email) && !s.signup {
+			reuse := exists && who.provider == "google" && !bound
+			if link || (exists && !reuse) || email == "" || email == s.operator || s.HostedCreator(email) && !s.signup {
 				if _, err := tx.Exec(ctx, "DELETE FROM login_links WHERE expires_at<=now()"); err != nil {
 					return err
 				}
@@ -71,6 +77,7 @@ func (s *Service) social(ctx context.Context, who external, link bool) (SocialRe
      VALUES($1,$2,$3,$4,now()+interval '10 minutes')`, digest(ticket), who.provider, who.client, who.subject)
 				return err
 			}
+			newOnly = !reuse
 		}
 		if email == s.operator {
 			return ErrDenied
@@ -83,7 +90,7 @@ func (s *Service) social(ctx context.Context, who external, link bool) (SocialRe
 		if err := s.invited(ctx, tx, email, "", true); err != nil {
 			return err
 		}
-		a, err := createSession(ctx, tx, email, "DeployPop Web · "+who.provider, fresh)
+		a, err := createSession(ctx, tx, email, "DeployPop Web · "+who.provider, newOnly)
 		if err != nil {
 			return err
 		}

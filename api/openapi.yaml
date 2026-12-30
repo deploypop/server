@@ -65,7 +65,7 @@ paths:
     post:
       operationId: exchangeAuthorizationCode
       summary: Exchange a provider authorization code after website state validation
-      description: Use only from the same-origin bridge. Pass link=true when adding an identity to an existing account. An unbound identity requiring mailbox verification returns a single-use link ticket instead of a session.
+      description: Use only from the same-origin bridge. With open signup, a verified Gmail or Google Workspace address can sign into a matching account without an existing Google binding. Pass link=true for explicit linking with a separate mailbox check. An unbound identity requiring mailbox verification returns a single-use link ticket instead of a session.
       requestBody:
         required: true
         content:

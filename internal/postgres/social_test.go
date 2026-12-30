@@ -18,6 +18,9 @@ type providerFixture struct{ profile string }
 
 func (p *providerFixture) RoundTrip(r *http.Request) (*http.Response, error) {
 	b := p.profile
+	if r.URL.Host == "api.github.com" && r.URL.Path == "/user" {
+		b = `{"id":42}`
+	}
 	if r.Method == "POST" {
 		b = `{"access_token":"test"}`
 	}
@@ -32,6 +35,8 @@ func socialTests(t *testing.T, db *Store) {
 		t.Fatal(err)
 	}
 	env := map[string]string{"DEPLOYPOP_OAUTH_ORIGIN": "https://site.invalid", "DEPLOYPOP_GOOGLE_CLIENT_ID": "client", "DEPLOYPOP_GOOGLE_CLIENT_SECRET": "test", "DEPLOYPOP_WECHAT_CLIENT_ID": "client", "DEPLOYPOP_WECHAT_CLIENT_SECRET": "test"}
+	env["DEPLOYPOP_GITHUB_CLIENT_ID"] = "client"
+	env["DEPLOYPOP_GITHUB_CLIENT_SECRET"] = "test"
 	if err = service.ConfigureOAuth(func(k string) string { return env[k] }); err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +70,62 @@ func socialTests(t *testing.T, db *Store) {
 			t.Fatal(err)
 		}
 		return service.Login(ctx, auth.Verify{ID: c.ID, Code: box.code, Proof: hex.EncodeToString(proof), Device: "test", LinkTicket: link}, "local")
+	}
+	// Start with an email-only account. No second mail, workspace or quota.
+	for _, tc := range []struct{ email, profile string }{
+		{"returning@gmail.com", `{"sub":"gmail","email":"returning@gmail.com","email_verified":true}`},
+		{"staff@example.test", `{"sub":"workspace","email":"staff@example.test","email_verified":true,"hd":"example.test"}`},
+	} {
+		original, err := verify("", tc.email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.profile = tc.profile
+		box.code = ""
+		for range 2 {
+			result, err := ex("google")
+			if err != nil || result.Ticket != "" || result.Session == nil || result.Session.Token == "" || box.code != "" ||
+				result.Session.UserID != original.UserID || result.Session.WorkspaceID != original.WorkspaceID ||
+				result.Session.AppQuota == nil || *result.Session.AppQuota != *original.AppQuota {
+				t.Fatal("Google sign-in did not reuse the email account", err)
+			}
+		}
+		if _, err = auth.Invite(ctx, db, "revoke", tc.email); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = ex("google"); !errors.Is(err, auth.ErrDenied) {
+			t.Fatal("revoked Google user", err)
+		}
+	}
+	prior, err := verify("", "protected@gmail.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		provider, profile string
+		link              bool
+	}{
+		{"google", `{"sub":"unverified","email":"protected@gmail.com","email_verified":false}`, false},
+		{"google", `{"sub":"external","email":"outside@example.test","email_verified":true}`, false},
+		{"google", `{"sub":"manual","email":"protected@gmail.com","email_verified":true}`, true},
+		{"github", `[{"email":"protected@gmail.com","verified":true,"primary":true}]`, false},
+	} {
+		p.profile = tc.profile
+		result, err := service.Exchange(ctx, auth.Exchange{Provider: tc.provider, Code: "test", Verifier: strings.Repeat("z", 64), Link: tc.link}, "local")
+		if err != nil || result.Session != nil || result.Ticket == "" {
+			t.Fatal("verification required", tc.provider, err)
+		}
+	}
+	if _, err = db.pool.Exec(ctx, "UPDATE workspace_members SET status='disabled' WHERE user_id=$1", prior.UserID); err != nil {
+		t.Fatal(err)
+	}
+	p.profile = `{"sub":"blocked","email":"protected@gmail.com","email_verified":true}`
+	if _, err = ex("google"); !errors.Is(err, auth.ErrDenied) {
+		t.Fatal("disabled member linked", err)
+	}
+	var bindings int
+	if err = db.pool.QueryRow(ctx, "SELECT count(*) FROM login_identities WHERE user_id=$1", prior.UserID).Scan(&bindings); err != nil || bindings != 0 {
+		t.Fatal("unexpected binding", err)
 	}
 	linked, err := verify(wx.Ticket, a.Session.Email)
 	if err != nil || linked.WorkspaceID != a.Session.WorkspaceID {
