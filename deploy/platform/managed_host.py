@@ -303,12 +303,7 @@ class ManagedHost(ReleaseData):
     def stop(self):
         if self.remote:
             self.remote.request("stop")
-        if docker("ps","-aq","--filter","name=^/"+WEB+"$"):
-            cid = docker("inspect","-f","{{.Id}}", WEB)
-            require(docker("inspect","-f",'{{index .Config.Labels "io.deploypop.managed"}}',cid)
-                    == self.cfg["cluster"], "unmanaged website")
-            docker("stop",cid)
-            docker("rm",cid)
+        self.stop_website()
         # Retired containers may already have been pruned. Docker errors still fail closed.
         legacy = self.cfg["legacy_web"]
         if docker("ps", "-aq", "--no-trunc", "--filter", "id=" + legacy):
@@ -370,17 +365,51 @@ class ManagedHost(ReleaseData):
             run("systemctl","start",self.units["build-agent"])
         web = plan["roles"]["website"]
         if "image_id" in web:
-            docker("run","-d","--name",WEB,"--restart","unless-stopped","--pull=never","--read-only",
-                   "--user","30071:30071","--security-opt","no-new-privileges","--cap-drop","ALL",
-                   "--label","io.deploypop.managed="+self.cfg["cluster"],"--pids-limit","96",
-                   "--cpus","1","--memory","640m","--log-opt","max-size=1m","--log-opt","max-file=2",
-                   "--mount",f"type=bind,src={self.checks},dst=/checks,readonly",
-                   "-e","DEPLOYPOP_WEB_ORIGIN=https://"+self.cfg["website"],"-p","127.0.0.1:4177:8080",
-                   "--entrypoint","node",web["image_id"],"/app/start.mjs")
+            self.run_website(web)
         else:
             docker("start",self.cfg["legacy_web"])
         until(lambda: self.check(folder,plan), 30)
         self.started = folder, plan
+
+    def stop_website(self):
+        if docker("ps","-aq","--filter","name=^/"+WEB+"$"):
+            cid = docker("inspect","-f","{{.Id}}", WEB)
+            require(docker("inspect","-f",'{{index .Config.Labels "io.deploypop.managed"}}',cid)
+                    == self.cfg["cluster"], "unmanaged website")
+            docker("stop",cid)
+            docker("rm",cid)
+
+    def run_website(self, web, preview=False):
+        options = ("--rm",) if preview else ("--name",WEB,"--restart","unless-stopped")
+        binding = "127.0.0.1::8080" if preview else "127.0.0.1:4177:8080"
+        return docker("run","-d",*options,"--pull=never","--read-only",
+                   "--user","30071:30071","--security-opt","no-new-privileges","--cap-drop","ALL",
+                   "--label","io.deploypop.managed="+self.cfg["cluster"],"--pids-limit","96",
+                   "--cpus","1","--memory","640m","--log-opt","max-size=1m","--log-opt","max-file=2",
+                   "--mount",f"type=bind,src={self.checks},dst=/checks,readonly",
+                   "-e","DEPLOYPOP_WEB_ORIGIN=https://"+self.cfg["website"],"-p",binding,
+                   "--entrypoint","node",web["image_id"],"/app/start.mjs")
+
+    def verify_website(self, port, plan):
+        site = self.cfg["website"]
+        require(hashlib.sha256(local(port,"/",site)).hexdigest() == plan["homepage"], "wrong homepage")
+        if "website_only" in plan:
+            guide = local(port, "/deploy", site)
+            require(hashlib.sha256(guide).hexdigest() == plan["website_only"]["guide"], "wrong guide")
+
+    def preview_website(self, folder, plan):
+        cid = self.run_website(plan["roles"]["website"], preview=True)
+        try:
+            address = docker("port",cid,"8080/tcp")
+            require(re.fullmatch(r"127[.]0[.]0[.]1:[0-9]+",address), "unexpected preview binding")
+            until(lambda: self.verify_website(int(address.split(":")[1]),plan), 20)
+        finally:
+            docker("stop",cid)
+
+    def replace_website(self, folder, plan):
+        self.stop_website()
+        self.run_website(plan["roles"]["website"])
+        until(lambda: self.verify_website(4177,plan), 20)
 
     def page(self):
         return hashlib.sha256(local(4177,"/",self.cfg["website"])).hexdigest()
@@ -418,6 +447,21 @@ class ManagedHost(ReleaseData):
                 local(18080,"/v1/apps",status=True) == b"401" and self.page() == plan["homepage"], "local drift")
 
     def preflight(self, folder, plan):
+        if "website_only" in plan:
+            # The two official hosts share the managed web process, with isolated browser origins.
+            hosts = [self.cfg["website"]]
+            if hosts[0] == "hello.apps.deploypop.com":
+                hosts.append("deploypop.com")
+            for site in hosts:
+                addresses = ingress.resolve(site)
+                require(addresses and addresses == set(self.cfg["addresses"]), "wrong website DNS")
+                for address in addresses:
+                    for path, expected in (("/",plan["homepage"]),("/deploy",plan["website_only"]["guide"])):
+                        status, response, body = ingress.get(site,address,path,ingress.connect)
+                        mime = "text/html" if path == "/" else "text/markdown"
+                        require(status == 200 and body == expected and
+                                response.getheader("Content-Type","").split(";")[0] == mime,
+                                "wrong public website or guide")
         release, image = self.sql("""SELECT r.id, r.image_digest FROM deploypop.apps a
             JOIN deploypop.services s ON a.id=s.app_id JOIN deploypop.releases r ON r.id=s.verified_release_id
             WHERE a.status='active' AND s.desired_state='running' AND a.id='""" + self.cfg["canary_app"] + "'").split("|")

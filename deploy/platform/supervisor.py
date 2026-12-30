@@ -134,6 +134,7 @@ class Supervisor:
             old = s["active"]
             require(old or not getattr(self.host, "adoption_required", False), "adopt existing installation first")
             plan = target[1]
+            require("website_only" not in plan, "website-only release requires dedicated switch")
             parent = old["digest"] if old else EMPTY
             require(plan["parent"] == parent and plan["generation"] == s["generation"] + 1,
                     "stale or unrelated release")
@@ -223,6 +224,7 @@ class Supervisor:
         require(s.get("phase") not in ("sealing", "sealed"),
                 "cold backup is fenced")
         pending = s["pending"]
+        require(not pending or not pending.get("website_only"), "use the managed website recovery path")
         if (pending and pending.get("live")) or (getattr(self.host, "live_switch", False)
                 and not pending and s["active"]):
             require(getattr(self.host, "live_switch", False), "live recovery adapter required")

@@ -22,6 +22,7 @@ if __name__ == "__main__":
 
 from bundle import ROLES, MANIFEST, digest, require, run
 from supervisor import Supervisor, save
+import website_release
 
 
 def validate_source(path, role):
@@ -75,14 +76,14 @@ def verify(home, document, signature):
 
 
 def execute(args, stream, host):
-    plain = {"preflight", "check", "mail-check", "recover"}
+    plain = {"preflight", "check", "mail-check", "recover", "recover-web"}
     named = {"stage", "capture", "prepare", "review", "submit", "inspect", "attest",
-             "adopt", "deploy", "rollback"}
+             "adopt", "deploy", "rollback", "prepare-web", "verify-web", "deploy-web", "rollback-web"}
     require((len(args) == 1 and args[0] in plain) or
             (len(args) == 2 and args[0] in named and
              re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}(?:-rescue)?", args[1])), "invalid action")
     op, name = args[0], args[1] if len(args) == 2 else None
-    if op in ("stage", "capture", "prepare", "deploy"):
+    if op in ("stage", "capture", "prepare", "deploy", "prepare-web", "deploy-web", "verify-web"):
         require(len(name) <= 48 and not name.endswith("-rescue"), "reserved release name")
     home = host.home
     c = Supervisor(home, host)
@@ -95,6 +96,12 @@ def execute(args, stream, host):
         return dict(status=status, version=name, generation=json.loads(manifest.read_bytes())["generation"],
                     digest=digest(doc or manifest), **extra)
 
+    if op == "prepare-web":
+        website_release.prepare(c, name, stream, validate_source)
+        return receipt("prepared")
+    if op in ("verify-web", "deploy-web", "rollback-web"):
+        website_release.switch(c, name, op)
+        return receipt({"verify-web":"previewed", "deploy-web":"deployed", "rollback-web":"restored"}[op])
     if op == "stage":
         with c.lock():
             require(not c.state["pending"] and not c.state.get("maintenance"), "recovery required")
@@ -148,6 +155,7 @@ def execute(args, stream, host):
             s = c.state
             require(s["active"] and not s["pending"] and not s.get("maintenance"), "adoption required")
             plan = c.resolve(name)[1][1]
+            require("website_only" not in plan, "use deploy-web for a website candidate")
             back = name+"-rescue" if plan["history"] != host.history() else None
         c.apply(name, back)
     with c.lock():
@@ -155,8 +163,10 @@ def execute(args, stream, host):
         if op == "rollback":
             require(not s["pending"] and not s.get("maintenance") and s["previous"]
                     and s["previous"]["name"] == name, "wrong rollback target")
-            c.load(s["active"])
+            require("website_only" not in c.load(s["active"])[1], "use rollback-web")
             c.recover(previous=True)
+        if op == "recover-web":
+            website_release.recover(c)
         if op == "recover":
             if not s["pending"] and not s.get("maintenance"):
                 active = c.load(s["active"])
@@ -166,7 +176,10 @@ def execute(args, stream, host):
                     pass
                 else:
                     raise RuntimeError("healthy, no recovery required")
-            c.recover()
+            if (s["pending"] or {}).get("website_only"):
+                website_release.recover(c)
+            else:
+                c.recover()
         if op == "recover" and not s["active"] and s.get("phase") == "unmanaged":
             raise RuntimeError("unmanaged baseline restored, inspect again")
         ref = s["active"]
@@ -183,7 +196,7 @@ def execute(args, stream, host):
         if op == "mail-check":
             host.mail_check(s["time"])
             return receipt("mail-verified", manifest)
-        return receipt({"recover":"recovered", "preflight":"preflight"}.get(op, "verified"), manifest,
+        return receipt({"recover-web":"recovered", "recover":"recovered", "preflight":"preflight"}.get(op, "verified"), manifest,
                        ingress="verified", mail="transport-only")
 
 

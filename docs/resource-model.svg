@@ -107,5 +107,5 @@ rect.box,path {stroke:#111;stroke-width:2;fill:none}
 <path d="M40 2740 H1060"/>
 <text x="40" y="2784" class="heading">平台发布</text>
 <text x="190" y="2782" class="sub">管理员 CLI → 管理机接管 → 独立构建机 → 签名审核 → 还原验证 → 切换与验收</text>
-<text x="190" y="2821" class="sub">独立改入口须逐版签名，其他配置保持一致。仓库认证留在构建机，运行机只读核对。</text>
+<text x="190" y="2821" class="sub">官网单独发布（隔离验证）　签名 → 预览 → 仅切换官网 → 验收或恢复。入口另签。</text>
 </svg>

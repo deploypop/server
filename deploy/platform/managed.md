@@ -93,6 +93,18 @@ openssl pkeyutl -sign -rawin -inkey "$OFFLINE_KEY" -in "$DOCUMENT" -out "$SIGNAT
 
 发布后另获发信授权，再用指定邮箱走一次正常登录，15 分钟内运行 `release_platform mail-check`，核对最新提交后已投递并核销的挑战。该命令只读，不触发发信。运营方同时核实实际收件箱和外网访问。全部通过后再开放写入。
 
+<a id="website-only"></a>
+## 只发布官网
+
+**已隔离验证，生产启用需要单独安装。** 官网与同域服务使用 [website 客户端](https://github.com/deploypop/website/blob/main/docs/release.md#官网独立发布)。官网切换和入口配置分别审批。无须发布其他角色，也不会迁移数据库、停写或激活构建器。单容器替换有短暂中断，内存会话可能失效。需要同时部署平台接口时使用完整升级。
+
+1. 仅在已有受管官网镜像、可用源码归档和签名回退版时启用。一次性核对并备份管理机模块、入口及摘要，暂停并发发布。合并现场适配，安装同版 `website_release.py`、`managed_host.py`、`supervisor.py`、`release_cli.py` 到受保护的模块目录，最后同步更新 `/usr/local/sbin/deploypop-release` 的入口副本。核对已有 SSH 和 sudo 限制，按需增加下述固定动作。保留原签名、公钥、状态、配置和权限。不要重新运行首次安装脚本。升级前后执行获批的 `check`，异常时在切换前恢复管理工具备份。
+2. `prepare-web VERSION` 从标准输入收一份最多 25 MiB 的官网 ZIP。沿用当前签名链、已有构建器和七个角色的源码与制品。只构建官网，记录首页、手册、镜像、父版本与配置摘要。使用 `review` 审核，离线签名，再以 `submit` 提交。审核材料和签名不要入库。
+3. `verify-web VERSION` 通过回环临时端口预览。`deploy-web VERSION` 重新核对签名、代次、配置、数据库历史及其他角色，预览通过后才替换托管官网容器。核对本机、公开首页与 `/deploy`、API、样例和原有入口检查。失败时尝试恢复原官网。已消费代次不可重放。
+4. `rollback-web PARENT` 仅回到上一次成功切换的直接父版本。`recover-web` 仅处理切换中断后仍在等待恢复的官网。状态不明先查看回执和现场，禁止用全平台升级重试。首次切换前保留旧工具备份，有未完成操作时先用新版工具完成恢复。
+
+在 `deploy/platform` 运行 `python3 -B -m unittest test_website_release`。测试覆盖真实临时签名和模拟主机，不能替代生产容器、DNS、TLS 与邮件传输验收。
+
 <a id="ingress-change"></a>
 
 ## 单独更新官网入口
