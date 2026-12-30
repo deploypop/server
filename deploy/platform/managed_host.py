@@ -140,7 +140,7 @@ class ManagedHost(ReleaseData):
         self.checks = BASE/cfg["checks"]/"socket"
         require((self.checks/"audit.sock").is_socket(), "browser socket unavailable")
 
-    def config(self):
+    def config_inputs(self):
         files = [ETC/"release.json", ETC/"common", ETC/"mail", ETC/"edge", BASE/"Caddyfile",
                  HOME/"platform.pub", PROFILE if self.remote else HOME/"bootstrap"]
         data = [digest(trusted(p)) for p in files]
@@ -148,7 +148,39 @@ class ManagedHost(ReleaseData):
             state = self.remote.status(HOME/"platform.pub")
             data += [state["config"], state["bootstrap"]]
         data += [run("systemctl", "cat", unit) for unit in (*self.units.values(), "dp-edge")]
+        return data
+
+    @staticmethod
+    def config_digest(data):
         return hashlib.sha256(json.dumps(data).encode()).hexdigest()
+
+    def config(self):
+        return self.config_digest(self.config_inputs())
+
+    def approved_profile(self, folder, plan):
+        inputs = self.config_inputs()
+        actual = self.config_digest(inputs)
+        if actual == plan["config"]:
+            return True
+        # An operator may separately attest a new Caddyfile for one signed release.
+        # Reconstruct the original profile to reject any other concurrent changes.
+        release = digest(folder/MANIFEST)
+        path = self.home/"ingress"/release/actual
+        if not (path/"signature").is_file():
+            return False
+        document = trusted(path/"inventory")
+        run("openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", self.home/"platform.pub",
+            "-in", document, "-sigfile", trusted(path/"signature"))
+        record = json.loads(document.read_bytes())
+        previous = record.get("previous_caddyfile")
+        if not isinstance(previous, str) or not re.fullmatch("[0-9a-f]{64}", previous):
+            return False
+        # Caddyfile is the fifth digest in the immutable v1 input sequence.
+        original = [*inputs[:4], previous, *inputs[5:]]
+        return self.config_digest(original) == plan["config"] and record == dict(
+            format="deploypop.ingress.v1", release=release, version=folder.name,
+            previous_config=plan["config"], config=actual,
+            previous_caddyfile=previous, caddyfile=inputs[4])
 
     def inventory_docker(self, *args):
         if args[:1] != ("--context",):
@@ -255,7 +287,7 @@ class ManagedHost(ReleaseData):
         self.inventory()
 
     def preload(self, folder, plan):
-        require(plan["config"] == self.config() and plan["version"] == folder.name, "profile drift")
+        require(self.approved_profile(folder, plan) and plan["version"] == folder.name, "profile drift")
         for role in ROLES:
             require(plan["roles"][role]["Source"] == digest(self.home/"sources"/folder.name/(role+".zip")),
                     "source drift")
@@ -277,7 +309,10 @@ class ManagedHost(ReleaseData):
                     == self.cfg["cluster"], "unmanaged website")
             docker("stop",cid)
             docker("rm",cid)
-        docker("stop",self.cfg["legacy_web"])
+        # Retired containers may already have been pruned. Docker errors still fail closed.
+        legacy = self.cfg["legacy_web"]
+        if docker("ps", "-aq", "--no-trunc", "--filter", "id=" + legacy):
+            docker("stop", legacy)
         run("systemctl","stop",*self.units.values())
         docker("stop",self.cfg["gateway"])
         for unit in self.units.values():
@@ -351,7 +386,7 @@ class ManagedHost(ReleaseData):
         return hashlib.sha256(local(4177,"/",self.cfg["website"])).hexdigest()
 
     def check(self, folder, plan):
-        require(plan["config"] == self.config() and plan["version"] == folder.name
+        require(self.approved_profile(folder, plan) and plan["version"] == folder.name
                 and self.history() == plan["history"], "schema or profile drift")
         run("systemctl","is-active","--quiet","dp-edge")
         if self.remote:
