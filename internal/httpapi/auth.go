@@ -79,6 +79,14 @@ func route(m *http.ServeMux, pattern string, code int, f handler) {
 	})
 }
 func register(m *http.ServeMux, s *auth.Service) {
+	route(m, "GET /v1/auth/providers", 200, func(r *http.Request) (any, error) { return s.Providers(), nil })
+	route(m, "POST /v1/auth/exchange", 200, func(r *http.Request) (any, error) {
+		var in auth.Exchange
+		if !body(r, &in) {
+			return nil, auth.ErrInvalid
+		}
+		return s.Exchange(r.Context(), in, source(r))
+	})
 	route(m, "POST /v1/auth/challenges", 202, func(r *http.Request) (any, error) {
 		var in auth.Start
 		if !body(r, &in) {

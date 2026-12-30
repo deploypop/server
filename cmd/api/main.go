@@ -69,6 +69,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if err = service.ConfigureOAuth(os.Getenv); err != nil {
+		return err
+	}
 	var uploads *publish.Service
 	if dir := os.Getenv("DEPLOYPOP_SOURCE_DIR"); dir != "" {
 		uploads, err = publish.New(db, service, dir)

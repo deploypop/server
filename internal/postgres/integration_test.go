@@ -97,6 +97,7 @@ func TestPlatform(t *testing.T) {
 	t.Run("auth", func(t *testing.T) { loginTests(t, db) })
 	t.Run("invitations", func(t *testing.T) { invitationTests(t, db) })
 	t.Run("publish", func(t *testing.T) { publishTests(t, db) })
+	t.Run("social", func(t *testing.T) { socialTests(t, db) })
 	if _, err := db.pool.Exec(ctx, "CREATE DATABASE deploypop_smoke"); err != nil {
 		t.Fatal(err)
 	}

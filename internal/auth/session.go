@@ -33,7 +33,7 @@ type Device struct {
 	Current  bool      `json:"current"`
 }
 
-func createSession(ctx context.Context, tx pgx.Tx, email, device string) (Login, error) {
+func createSession(ctx context.Context, tx pgx.Tx, email, device string, newOnly bool) (Login, error) {
 	out := Login{Identity: Identity{Email: email}}
 	var status string
 	// Conflict waits for another first login. Never reactivate an existing user or membership.
@@ -41,6 +41,9 @@ func createSession(ctx context.Context, tx pgx.Tx, email, device string) (Login,
   ON CONFLICT (email_key) DO NOTHING RETURNING id::text`, email).Scan(&out.UserID)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
+		if newOnly {
+			return Login{}, ErrDenied
+		}
 		err = tx.QueryRow(ctx, `SELECT u.id::text,w.id::text,u.status
    FROM users u JOIN workspaces w ON w.personal_owner_id=u.id
    JOIN workspace_members m ON m.workspace_id=w.id AND m.user_id=u.id

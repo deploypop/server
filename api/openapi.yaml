@@ -40,6 +40,70 @@ paths:
                 required: [status]
                 properties:
                   status: {type: string, const: not_ready}
+  /v1/auth/providers:
+    get:
+      operationId: signInProviders
+      summary: Public identifiers for configured website sign-in providers
+      responses:
+        '200':
+          description: Empty clients when no provider is configured
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [origin, clients]
+                properties:
+                  origin: {type: string}
+                  clients:
+                    type: object
+                    additionalProperties: false
+                    properties:
+                      google: {type: string}
+                      github: {type: string}
+                      wechat: {type: string}
+  /v1/auth/exchange:
+    post:
+      operationId: exchangeAuthorizationCode
+      summary: Exchange a provider authorization code after website state validation
+      description: Use only from the same-origin bridge. Pass link=true when adding an identity to an existing account. An unbound identity requiring mailbox verification returns a single-use link ticket instead of a session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [provider, code, verifier]
+              properties:
+                provider: {type: string, enum: [google, github, wechat]}
+                code: {type: string, minLength: 1, maxLength: 1500}
+                verifier: {type: string, pattern: '^[A-Za-z0-9._~-]{43,128}$', description: PKCE verifier for Google and GitHub. Random placeholder for WeChat.}
+                link: {type: boolean, default: false}
+      responses:
+        '200':
+          description: Session or a binding ticket valid for ten minutes
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [session]
+                    properties:
+                      session:
+                        allOf:
+                          - {$ref: '#/components/schemas/Identity'}
+                          - type: object
+                            required: [token]
+                            properties:
+                              token: {type: string}
+                  - type: object
+                    required: [link_ticket]
+                    properties:
+                      link_ticket: {$ref: '#/components/schemas/Hex32'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
   /v1/auth/challenges:
     post:
       operationId: startLogin
@@ -98,6 +162,7 @@ paths:
               additionalProperties: false
               properties:
                 challenge_id: {type: string, format: uuid}
+                link_ticket: {$ref: '#/components/schemas/Hex32'}
                 proof: {$ref: '#/components/schemas/Hex32'}
                 code: {type: string, pattern: '^[0-9]{8}$'}
                 device_name: {type: string, minLength: 1, maxLength: 128}

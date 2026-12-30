@@ -18,7 +18,7 @@ from supervisor import save
 
 
 def compatibility(query):
-    # Compare the old business columns across additive migrations, including 013 -> 018.
+    # Compare the old business columns across additive migrations, including 013 -> 019.
     values = inventory(query)
     for table in ("database", "schema_migrations", "fleet_nodes", "fleet_placements", "jobs"):
         values.pop(table, None)
@@ -32,6 +32,14 @@ def compatibility(query):
         values[table] = query(f"""SELECT count(*),encode(sha256(convert_to(coalesce(
           string_agg(v,'' ORDER BY v COLLATE "C"),''),'UTF8')),'hex')
           FROM (SELECT ({expr})::text AS v FROM deploypop.{table} t) q""")
+    # A new table must start empty. Once linked, the external identity must
+    # survive every backup and restore. Expiring verification tickets are transient.
+    if query("SELECT to_regclass('deploypop.login_identities')"):
+        values["login_identities"] = query("""SELECT encode(sha256(convert_to(coalesce(
+            string_agg(v,'' ORDER BY v COLLATE "C"),''),'UTF8')),'hex')
+            FROM (SELECT to_jsonb(t)::text AS v FROM deploypop.login_identities t) q""")
+    else:
+        values["login_identities"] = hashlib.sha256(b"").hexdigest()
     if query("SELECT to_regclass('deploypop.fleet_nodes')"):
         require(query("""SELECT count(*) FROM deploypop.releases WHERE runtime IS NOT NULL
              AND workload IS DISTINCT FROM CASE WHEN runtime IN ('static','vite') THEN 'static' ELSE 'web' END""") == "0",

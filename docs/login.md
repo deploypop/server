@@ -1,5 +1,7 @@
 # 邮箱登录和设备会话
 
+官网还可启用 [Google、GitHub 和微信扫码](social-login.md)。CLI 和 Skill 保留原有的邮箱验证与系统凭据库。
+
 [OpenAPI](../api/openapi.yaml) · [CLI](https://github.com/deploypop/cli)
 
 ```text

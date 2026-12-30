@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net/http"
 	"net/mail"
 	"regexp"
 	"strconv"
@@ -43,6 +44,9 @@ type Sender interface {
 }
 
 type Service struct {
+	origin    string
+	providers map[string]provider
+	transport http.RoundTripper
 	db        DB
 	key       [32]byte
 	sender    Sender
@@ -80,10 +84,11 @@ type Start struct {
 }
 
 type Verify struct {
-	ID     string `json:"challenge_id"`
-	Proof  string `json:"proof"`
-	Code   string `json:"code"`
-	Device string `json:"device_name"`
+	LinkTicket string `json:"link_ticket,omitempty"`
+	ID         string `json:"challenge_id"`
+	Proof      string `json:"proof"`
+	Code       string `json:"code"`
+	Device     string `json:"device_name"`
 }
 
 func address(raw string) (string, error) {
@@ -307,7 +312,15 @@ func (s *Service) Login(ctx context.Context, in Verify, source string) (Login, e
 		if err = s.enroll(ctx, tx, email, in.ID); err != nil {
 			return err
 		}
-		out, err = createSession(ctx, tx, email, in.Device)
+		out, err = createSession(ctx, tx, email, in.Device, false)
+		if err == nil && out.Token != "" && in.LinkTicket != "" {
+			if email == s.operator {
+				return ErrDenied
+			}
+			if err = s.consumeLink(ctx, tx, out.UserID, in.LinkTicket); err != nil {
+				return err
+			}
+		}
 		if err == nil && out.Token != "" && s.HostedCreator(email) {
 			out.AppQuota, err = appquota.Current(ctx, tx, out.WorkspaceID)
 			if err != nil {

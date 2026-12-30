@@ -13,7 +13,7 @@ rect.box,path {stroke:#111;stroke-width:2;fill:none}
 <path d="M538 26V646 M38 78H1064"/>
 <rect class="box" x="40" y="111" width="453" height="82" rx="6"/>
 <text x="62" y="146">个人工作区　Workspace</text>
-<text class="sub" x="62" y="176">按用户和当前成员身份授权</text>
+<text class="sub" x="62" y="176">邮箱或已绑定身份 → 同一用户 → 校验成员权限</text>
 <path d="M87 193V345H135 M87 245H135"/>
 <text x="150" y="251">工时工具　App · 静态</text>
 <text x="150" y="351">询价工具　App · Node.js</text>
