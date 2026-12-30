@@ -96,7 +96,7 @@ openssl pkeyutl -sign -rawin -inkey "$OFFLINE_KEY" -in "$DOCUMENT" -out "$SIGNAT
 <a id="website-only"></a>
 ## 只发布官网
 
-**已隔离验证，生产启用需要单独安装。** 官网与同域服务使用 [website 客户端](https://github.com/deploypop/website/blob/main/docs/release.md#官网独立发布)。官网切换和入口配置分别审批。无须发布其他角色，也不会迁移数据库、停写或激活构建器。单容器替换有短暂中断，内存会话可能失效。需要同时部署平台接口时使用完整升级。
+**托管版已完成首次独立切换，其他安装需先检查管理端版本。** 官网与同域服务使用 [website 客户端](https://github.com/deploypop/website/blob/main/docs/release.md#官网独立发布)。官网切换和入口配置分别审批。无须发布其他角色，也不会迁移数据库、停写或激活构建器。单容器替换有短暂中断，内存会话可能失效。需要同时部署平台接口时使用完整升级。
 
 1. 仅在已有受管官网镜像、可用源码归档和签名回退版时启用。一次性核对并备份管理机模块、入口及摘要，暂停并发发布。合并现场适配，安装同版 `website_release.py`、`managed_host.py`、`supervisor.py`、`release_cli.py` 到受保护的模块目录，最后同步更新 `/usr/local/sbin/deploypop-release` 的入口副本。核对已有 SSH 和 sudo 限制，按需增加下述固定动作。保留原签名、公钥、状态、配置和权限。不要重新运行首次安装脚本。升级前后执行获批的 `check`，异常时在切换前恢复管理工具备份。
 2. `prepare-web VERSION` 从标准输入收一份最多 25 MiB 的官网 ZIP。沿用当前签名链、已有构建器和七个角色的源码与制品。只构建官网，记录首页、手册、镜像、父版本与配置摘要。使用 `review` 审核，离线签名，再以 `submit` 提交。审核材料和签名不要入库。
