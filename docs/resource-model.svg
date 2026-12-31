@@ -111,5 +111,5 @@ rect.box,path {stroke:#111;stroke-width:2;fill:none}
 <path d="M40 2857 H1060"/>
 <text x="40" y="2902" class="heading">隔离验证</text>
 <text x="190" y="2900" class="sub">本机选择配置 → 发布登记加密保存 → 运行时读取。更新按项沿用，回滚保留当前配置。</text>
-<text x="190" y="2937" class="sub">Node.js / Go → 受控 HTTPS 出口 → 公网接口。本机已测，Swarm 完整链路与线上启用待验。</text>
+<text x="190" y="2937" class="sub">Node.js / Go → 受控 HTTPS 出口 → 公网接口。隔离 Swarm 已验证固定地址和代理重启。</text>
 </svg>

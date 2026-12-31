@@ -18,7 +18,7 @@ from supervisor import save
 
 
 def compatibility(query):
-    # Compare the old business columns across additive migrations, including 013 -> 019.
+    # Compare the old business columns across additive migrations, including 013 -> 020.
     values = inventory(query)
     for table in ("database", "schema_migrations", "fleet_nodes", "fleet_placements", "jobs"):
         values.pop(table, None)
@@ -27,7 +27,11 @@ def compatibility(query):
         "cli_sessions": "to_jsonb(t)-'last_used_at'",
         "login_invitations": "to_jsonb(t)",
         "login_mail_usage": "to_jsonb(t)",
-        "releases": "to_jsonb(t)-'workload'-'plugin_revision'",
+        # Normalize missing 020 columns to the migration defaults. Actual
+        # ciphertext, identifiers and flags must survive backup and restore.
+        "releases": """('{"runtime_configured":false,"runtime_names":[],
+          "runtime_cipher":null,"runtime_secret_id":null,"runtime_egress":false}'::jsonb
+          || to_jsonb(t))-'workload'-'plugin_revision'""",
     }.items():
         values[table] = query(f"""SELECT count(*),encode(sha256(convert_to(coalesce(
           string_agg(v,'' ORDER BY v COLLATE "C"),''),'UTF8')),'hex')

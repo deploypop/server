@@ -50,6 +50,9 @@ func inspect(ctx context.Context, kind, id string, out any) error {
 }
 
 type network struct {
+	IPAM struct {
+		Config []struct{ Subnet, Gateway string }
+	}
 	ID, Name, Driver     string
 	Internal, Attachable bool
 	Labels               map[string]string
@@ -106,8 +109,15 @@ func (s Swarm) network(ctx context.Context, j Job) (string, error) {
 		if !s.Egress {
 			return "", stale
 		}
+		addr := proxySlot(nw)
+		if addr == "" || j.EgressIP != "" && j.EgressIP != addr {
+			return "", stale
+		}
 		if err := (Edge{Container: proxyName}).attach(ctx, docker, nw); err != nil {
 			return "", err
+		}
+		if ip, err := proxyAddress(ctx, docker, j.Service, nw.ID); err != nil || ip != addr {
+			return "", stale
 		}
 	}
 	if err := s.attachEdges(ctx, docker, nw); err != nil {
@@ -134,7 +144,7 @@ func (s Swarm) validate(j Job, t Target, v service) bool {
 // adopt a service that matches the complete platform binding.
 func (s Swarm) Start(ctx context.Context, j Job) (Target, error) {
 	var t Target
-	if !uuid.MatchString(j.App) || !uuid.MatchString(j.Service) || !uuid.MatchString(j.Operation) || !digest.MatchString(j.Digest) || j.Cluster != "" && j.Cluster != s.Cluster {
+	if j.Egress && !privateIPv4(j.EgressIP) || !uuid.MatchString(j.App) || !uuid.MatchString(j.Service) || !uuid.MatchString(j.Operation) || !digest.MatchString(j.Digest) || j.Cluster != "" && j.Cluster != s.Cluster {
 		return t, stale
 	}
 	actual, err := docker(ctx, "info", "--format", "{{.Swarm.Cluster.ID}}")

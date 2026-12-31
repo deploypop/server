@@ -42,3 +42,26 @@ func TestSettings(t *testing.T) {
 		t.Fatal("loose permissions")
 	}
 }
+
+func TestProfile(t *testing.T) {
+	original := hosted
+	defer func() { hosted = original }()
+	hosted = "false"
+	if k, on, e := Profile("", ""); k != nil || on || e != nil {
+		t.Fatal("self-hosted default")
+	}
+	if _, _, e := Profile("", "yes"); e == nil {
+		t.Fatal("invalid setting")
+	}
+	hosted = "true"
+	if _, _, e := Profile("/other", ""); e == nil {
+		t.Fatal("unexpected override")
+	}
+	if _, _, e := Profile("", "0"); e == nil {
+		t.Fatal("unexpected override")
+	}
+	hosted = "null"
+	if _, _, e := Profile("", ""); e == nil {
+		t.Fatal("unknown profile")
+	}
+}

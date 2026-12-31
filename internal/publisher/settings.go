@@ -3,6 +3,7 @@ package publisher
 import (
 	"context"
 	"encoding/json"
+	"net/netip"
 	"os/exec"
 	"slices"
 	"strings"
@@ -13,6 +14,41 @@ import (
 )
 
 const proxyName = "dp-egress"
+
+// Reserve the last usable address of the platform's /24 overlay. Docker
+// reallocates dynamic container addresses even on a normal restart.
+func proxySlot(n network) string {
+	if len(n.IPAM.Config) != 1 {
+		return ""
+	}
+	c := n.IPAM.Config[0]
+	prefix, err := netip.ParsePrefix(c.Subnet)
+	if err != nil || prefix.Bits() != 24 || prefix.Masked() != prefix || !prefix.Addr().Is4() || !prefix.Addr().IsPrivate() {
+		return ""
+	}
+	addr := prefix.Addr().As4()
+	addr[3] = 254
+	result := netip.AddrFrom4(addr).String()
+	if c.Gateway == result {
+		return ""
+	}
+	return result
+}
+
+// gVisor tasks may not reach Docker's embedded resolver. Pin the address
+// on this application's verified overlay, never the proxy's uplink.
+func proxyAddress(ctx context.Context, cmd command, service, networkID string) (string, error) {
+	if !uuid.MatchString(service) || !dockerID.MatchString(networkID) {
+		return "", stale
+	}
+	value, err := cmd(ctx, "inspect", "--type", "container", "--format", `{{if .State.Running}}{{with index .NetworkSettings.Networks "dp-net-`+service+`"}}{{.NetworkID}} {{.IPAddress}} {{with .IPAMConfig}}{{.IPv4Address}}{{end}}{{end}}{{end}}`, proxyName)
+	id, pair, _ := strings.Cut(value, " ")
+	ip, pinned, ok := strings.Cut(pair, " ")
+	if err != nil || !ok || ip != pinned || id != networkID || !privateIPv4(ip) {
+		return "", stale
+	}
+	return ip, nil
+}
 
 func (j Job) configName() string { return "dp-env-" + j.Operation }
 
@@ -27,7 +63,11 @@ done < /run/secrets/runtime_env
 `
 	}
 	if j.Egress {
-		script += "export HTTPS_PROXY=http://dp-egress:3128 https_proxy=http://dp-egress:3128\n"
+		if !privateIPv4(j.EgressIP) {
+			return nil
+		}
+		url := "http://" + j.EgressIP + ":3128"
+		script += "export HTTPS_PROXY=" + url + " https_proxy=" + url + "\n"
 		if j.Runtime == "node" {
 			script += "export NODE_USE_ENV_PROXY=1\n"
 		}
@@ -43,7 +83,7 @@ done < /run/secrets/runtime_env
 }
 
 func (j Job) settingsMatch(command, args []string, secrets []json.RawMessage) bool {
-	if j.Runtime != "node" && j.Runtime != "go" || !slices.Equal(command, []string{"/bin/sh"}) || !slices.Equal(args, j.runtimeLaunch()) {
+	if j.Egress && !privateIPv4(j.EgressIP) || j.Runtime != "node" && j.Runtime != "go" || !slices.Equal(command, []string{"/bin/sh"}) || !slices.Equal(args, j.runtimeLaunch()) {
 		return false
 	}
 	cfg, db := false, false
@@ -68,8 +108,16 @@ func (p *Publisher) prepareSettings(ctx context.Context, j *Job) error {
 	}); err != nil {
 		return err
 	}
-	if j.Egress && !p.Swarm.Egress {
-		return stale
+	if j.Egress {
+		id, err := p.Swarm.network(ctx, *j)
+		if err != nil {
+			return err
+		}
+		j.Network = id
+		j.EgressIP, err = proxyAddress(ctx, docker, j.Service, id)
+		if err != nil {
+			return err
+		}
 	}
 	if len(names) == 0 {
 		if j.ConfigID != "" || len(encrypted) > 0 {

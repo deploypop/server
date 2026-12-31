@@ -275,9 +275,9 @@ func (p *Publisher) resume(parent context.Context, j Job) error {
 	var prior Job
 	var ip string
 	if err := q.guard(ctx, j, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT r.runtime,coalesce(r.runtime_secret_id,''),r.runtime_egress,d.operation_id::text,d.desired_digest,host(d.backend_ip),coalesce(r.sqlite_file,'')
+		return tx.QueryRow(ctx, `SELECT r.runtime,coalesce(r.runtime_secret_id,''),r.runtime_egress,coalesce(d.evidence->>'egress_ip',''),d.operation_id::text,d.desired_digest,host(d.backend_ip),coalesce(r.sqlite_file,'')
    FROM services s JOIN deployments d ON d.release_id=s.verified_release_id JOIN releases r ON r.id=d.release_id
-   WHERE s.id=$1 AND s.swarm_service_id=$2 AND d.swarm_service_id=$2 AND s.cluster_id=$3`, j.Service, j.Previous, s.Cluster).Scan(&prior.Runtime, &prior.ConfigID, &prior.Egress, &prior.Operation, &prior.Digest, &ip, &prior.SQLite)
+   WHERE s.id=$1 AND s.swarm_service_id=$2 AND d.swarm_service_id=$2 AND s.cluster_id=$3`, j.Service, j.Previous, s.Cluster).Scan(&prior.Runtime, &prior.ConfigID, &prior.Egress, &prior.EgressIP, &prior.Operation, &prior.Digest, &ip, &prior.SQLite)
 	}); err != nil {
 		return err
 	}

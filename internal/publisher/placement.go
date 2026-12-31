@@ -49,7 +49,15 @@ func (e Edge) attach(ctx context.Context, cmd command, nw network) error {
 	if id != "" {
 		return stale
 	}
-	_, _ = e.run(ctx, cmd, "network", "connect", nw.ID, e.Container)
+	args := []string{"network", "connect"}
+	if e.Container == proxyName {
+		ip := proxySlot(nw)
+		if ip == "" {
+			return stale
+		}
+		args = append(args, "--ip", ip)
+	}
+	_, _ = e.run(ctx, cmd, append(args, nw.ID, e.Container)...)
 	if id, err = check(); err != nil || id != nw.ID {
 		return stale
 	}

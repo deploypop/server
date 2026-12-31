@@ -79,7 +79,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		uploads.ConfigKey, err = runtimecfg.Load(os.Getenv("DEPLOYPOP_RUNTIME_KEY_FILE"))
+		uploads.ConfigKey, _, err = runtimecfg.Profile(os.Getenv("DEPLOYPOP_RUNTIME_KEY_FILE"), os.Getenv("DEPLOYPOP_HTTPS_EGRESS"))
 		if err != nil {
 			return err
 		}
