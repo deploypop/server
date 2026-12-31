@@ -142,6 +142,9 @@ exec npm start`}
 }
 
 func launchMatches(j Job, command, args []string, secrets []json.RawMessage) bool {
+	if j.Egress || j.ConfigID != "" {
+		return j.settingsMatch(command, args, secrets)
+	}
 	if j.Engine == "" {
 		return len(command)+len(args)+len(secrets) == 0
 	}

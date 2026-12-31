@@ -106,6 +106,9 @@ func (s *Service) Restore(ctx context.Context, token, appID, key string, in Roll
 		if err != nil {
 			return err
 		}
+		if err = s.configure(ctx, tx, service, id, nil, true); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO jobs(service_id,release_id,kind,dedupe_key,expected_generation) VALUES($1,$2,'deploy',$3,$4)`, service, id, "deploy:"+id, generation)
 		if err != nil {
 			return err

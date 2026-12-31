@@ -14,6 +14,8 @@ import (
 )
 
 type Job struct {
+	Runtime, ConfigID                                          string
+	Egress                                                     bool
 	Static                                                     bool
 	Replicas                                                   int
 	AssetVersions                                              string
@@ -197,6 +199,13 @@ func (q Queue) Verified(ctx context.Context, j Job, t Target, site, hostname str
 				return stale
 			}
 		}
+		var runtimeOK bool
+		if err := tx.QueryRow(ctx, "SELECT runtime_egress=$2 AND coalesce(runtime_secret_id,'')=$3 AND (cardinality(runtime_names)=0)=(runtime_secret_id IS NULL) FROM releases WHERE id=$1", j.Release, j.Egress, j.ConfigID).Scan(&runtimeOK); err != nil || !runtimeOK {
+			return stale
+		}
+		if _, err := tx.Exec(ctx, "UPDATE releases SET runtime_cipher=NULL WHERE service_id=$1 AND id<>$2 AND runtime_cipher IS NOT NULL", j.Service, j.Release); err != nil {
+			return err
+		}
 		// Evidence first. Foreign keys forbid moving a verified pointer ahead of it.
 		tag, err := tx.Exec(ctx, `UPDATE deployments SET state='verified',verified_at=clock_timestamp(),trial_until=NULL,probe_key=NULL,
  evidence=jsonb_build_object('task',$3::text,'url',$4::text,'release',release_id,'digest',desired_digest,'checks',3,'asset_versions',$8::text,'replicas',$9::int)
@@ -259,14 +268,14 @@ func (q Queue) Retire(ctx context.Context, s Swarm) error {
 	var j Job
 	var id string
 	err := pgx.BeginFunc(ctx, q.DB, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT d.service_id::text,d.operation_id::text,d.swarm_service_id FROM deployments d
+		return tx.QueryRow(ctx, `SELECT d.service_id::text,d.operation_id::text,d.swarm_service_id,coalesce((SELECT runtime_secret_id FROM releases WHERE id=d.release_id),'') FROM deployments d
   JOIN services s ON s.id=d.service_id LEFT JOIN deployments live ON live.release_id=s.verified_release_id
   WHERE fleet_owned(s.id) AND d.cluster_id=$1 AND d.retired_at IS NULL AND d.swarm_service_id IS DISTINCT FROM s.swarm_service_id
   AND (d.state='failed' OR (d.state='verified' AND live.verified_at < now()-interval '8 seconds'))
-  ORDER BY d.id LIMIT 1`, s.Cluster).Scan(&j.Service, &j.Operation, &id)
+  ORDER BY d.id LIMIT 1`, s.Cluster).Scan(&j.Service, &j.Operation, &id, &j.ConfigID)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return q.retireUnaccepted(ctx, s)
 	}
 	if err != nil {
 		return err
@@ -275,6 +284,9 @@ func (q Queue) Retire(ctx context.Context, s Swarm) error {
 		if rows, e := docker(ctx, "service", "ls", "-q", "--filter", "id="+id); e != nil || rows != "" {
 			return err
 		}
+	}
+	if err = j.removeConfig(ctx); err != nil {
+		return err
 	}
 	return pgx.BeginFunc(ctx, q.DB, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE deployments SET retired_at=clock_timestamp() WHERE operation_id=$1`, j.Operation)

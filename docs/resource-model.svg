@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="2855" viewBox="0 0 1100 2855" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="2971" viewBox="0 0 1100 2971" role="img" aria-labelledby="title desc">
 <title id="title">DeployPop · 应用归属与发布记录</title>
 <desc id="desc">首次 Google 登录可凭可信邮箱进入尚未绑定 Google 的原账号，仍需校验成员权限。同一工作区里的两个工具各有独立的服务。询价工具的第二版构建失败，第一版仍为已验证版本。运行状态和日志取自已验收版本，重启不会新增发布。询价工具按服务保留 SQLite 和附件。工时工具为静态站。每个已发布应用可绑定一个独立域名，定期复验 DNS，解绑或删除后关停独立域名路由。应用按香港日期汇总浏览量和设备分布。</desc>
-<rect width="1100" height="2855" fill="white"/>
+<rect width="1100" height="2971" fill="white"/>
 <style>
 text {font:21px 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif; fill:#111}
 .heading {font-size:27px;font-weight:700}
@@ -108,4 +108,8 @@ rect.box,path {stroke:#111;stroke-width:2;fill:none}
 <text x="40" y="2784" class="heading">平台发布</text>
 <text x="190" y="2782" class="sub">管理员 CLI → 管理机接管 → 独立构建机 → 签名审核 → 还原验证 → 切换与验收</text>
 <text x="190" y="2821" class="sub">官网单独发布（隔离验证）　签名 → 预览 → 仅切换官网 → 验收或恢复。入口另签。</text>
+<path d="M40 2857 H1060"/>
+<text x="40" y="2902" class="heading">隔离验证</text>
+<text x="190" y="2900" class="sub">本机选择配置 → 发布登记加密保存 → 运行时读取。更新按项沿用，回滚保留当前配置。</text>
+<text x="190" y="2937" class="sub">Node.js / Go → 受控 HTTPS 出口 → 公网接口。本机已测，Swarm 完整链路与线上启用待验。</text>
 </svg>

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -87,6 +88,7 @@ func (q Queue) CleanupDeleted(ctx context.Context, s Swarm) error {
 		for _, sql := range []string{
 			"UPDATE deployments SET retired_at=clock_timestamp() WHERE service_id=$1 AND retired_at IS NULL",
 			"DELETE FROM runtime_snapshots WHERE service_id=$1",
+			"UPDATE releases SET runtime_cipher=NULL,runtime_names='{}' WHERE service_id=$1",
 			"DELETE FROM fleet_placements WHERE service_id=$1",
 			"DELETE FROM app_traffic WHERE app_id=(SELECT app_id FROM services WHERE id=$1)",
 			"UPDATE services SET observed_state='stopped',observed_at=now(),swarm_service_id=NULL,network_ref=NULL WHERE id=$1",
@@ -137,6 +139,11 @@ func (j removal) remove(ctx context.Context, s Swarm, manager, worker command) e
 			}
 			if id, ok := web[name]; kind == "service" && ok {
 				if (id != "" && id != v.ID) || "dp-web-"+v.Spec.Labels[operation] != name {
+					return stale
+				}
+			} else if kind == "secret" && strings.HasPrefix(name, "dp-env-") {
+				op := v.Spec.Labels[operation]
+				if _, ok := web["dp-web-"+op]; !ok || !uuid.MatchString(op) || name != "dp-env-"+op {
 					return stale
 				}
 			} else {
@@ -191,7 +198,11 @@ func (j removal) remove(ctx context.Context, s Swarm, manager, worker command) e
 		if err != nil || json.Unmarshal([]byte(raw), &n) != nil || n.Name != name || n.Labels[owner] != j.Service || n.Driver != "overlay" || !n.Internal || !n.Attachable || !dockerID.MatchString(n.ID) || j.Network != "" && j.Network != n.ID {
 			return stale
 		}
-		for _, edge := range s.edges() {
+		edges := s.edges()
+		if s.Egress {
+			edges = append(slices.Clone(edges), Edge{Container: proxyName})
+		}
+		for _, edge := range edges {
 			attached, err := edge.run(ctx, manager, "inspect", "--type", "container", "--format", `{{with index .NetworkSettings.Networks "`+name+`"}}{{.NetworkID}}{{end}}`, edge.Container)
 			if err != nil {
 				return err

@@ -11,6 +11,7 @@ import (
 	"github.com/deploypop/server/internal/config"
 	"github.com/deploypop/server/internal/postgres"
 	"github.com/deploypop/server/internal/publisher"
+	"github.com/deploypop/server/internal/runtimecfg"
 )
 
 func main() {
@@ -45,6 +46,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	p.ConfigKey, err = runtimecfg.Load(os.Getenv("DEPLOYPOP_RUNTIME_KEY_FILE"))
+	if err != nil {
+		log.Fatal("runtime key unavailable")
+	}
+	p.Swarm.Egress = os.Getenv("DEPLOYPOP_HTTPS_EGRESS") == "1"
 	if file := os.Getenv("DEPLOYPOP_FLEET_CONFIG"); file != "" {
 		if p.ServeFleet(ctx, file) != nil {
 			log.Fatal("management unavailable or fenced")

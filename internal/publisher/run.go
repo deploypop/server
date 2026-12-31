@@ -16,13 +16,15 @@ import (
 
 	"github.com/deploypop/server/internal/build"
 	"github.com/deploypop/server/internal/gateway"
+	"github.com/deploypop/server/internal/runtimecfg"
 )
 
 type Publisher struct {
-	Queue  Queue
-	Swarm  Swarm
-	Suffix string
-	Client *http.Client
+	ConfigKey *runtimecfg.Key
+	Queue     Queue
+	Swarm     Swarm
+	Suffix    string
+	Client    *http.Client
 }
 
 func New(q Queue, s Swarm, suffix, dial, ca string) (*Publisher, error) {
@@ -68,6 +70,9 @@ func (p *Publisher) probe(ctx context.Context, site string, j Job, key string) b
 func (p *Publisher) Process(ctx context.Context, j Job) (code string, failure error) {
 	ctx, cancel := context.WithTimeout(ctx, 115*time.Second)
 	defer cancel()
+	if err := p.prepareSettings(ctx, &j); err != nil {
+		return "PUBLISH_FAILED", err
+	}
 	if p.Swarm.AssetApp == "*" || p.Swarm.AssetApp == j.App {
 		if err := p.Queue.PlanAssets(ctx, &j); err != nil {
 			return "PUBLISH_FAILED", err
@@ -196,7 +201,7 @@ func (p *Publisher) Run(ctx context.Context) {
 			if err != nil {
 				slog.Warn("deployment failed", "operation", j.Operation, "code", code)
 				if ctx.Err() == nil {
-					if p.Queue.Failed(j, code) == nil && (j.SQLite != "" || j.Engine != "") {
+					if p.Queue.Failed(j, code) == nil {
 						// Start may have created the service before validation or
 						// Accepted failed. It cannot keep writing after failure.
 						if id, e := p.Swarm.candidate(ctx, j); e == nil && id != "" && id != j.Previous {

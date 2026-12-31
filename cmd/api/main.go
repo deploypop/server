@@ -21,6 +21,7 @@ import (
 	"github.com/deploypop/server/internal/httpapi"
 	"github.com/deploypop/server/internal/postgres"
 	"github.com/deploypop/server/internal/publish"
+	"github.com/deploypop/server/internal/runtimecfg"
 )
 
 func main() {
@@ -75,6 +76,10 @@ func run() error {
 	var uploads *publish.Service
 	if dir := os.Getenv("DEPLOYPOP_SOURCE_DIR"); dir != "" {
 		uploads, err = publish.New(db, service, dir)
+		if err != nil {
+			return err
+		}
+		uploads.ConfigKey, err = runtimecfg.Load(os.Getenv("DEPLOYPOP_RUNTIME_KEY_FILE"))
 		if err != nil {
 			return err
 		}

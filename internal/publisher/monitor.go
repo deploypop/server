@@ -129,7 +129,9 @@ func (p *Publisher) sample(ctx context.Context, w Watch, node, started string) S
 		if result.Reason == "" && w.OpenIncident == "" {
 			result.Reason = "TASK_UNAVAILABLE"
 		}
-		result.Lines = readLogs(ctx, w.Target.ID)
+		if w.ConfigID == "" {
+			result.Lines = readLogs(ctx, w.Target.ID)
+		}
 		return result
 	}
 	result.Task = t.Task
@@ -145,6 +147,8 @@ func (p *Publisher) sample(ctx context.Context, w Watch, node, started string) S
 	if !result.Healthy && result.Reason == "" && w.OpenIncident == "" {
 		result.Reason = "HTTP_CHECK_FAILED"
 	}
-	result.Lines = readLogs(ctx, w.Target.ID)
+	if w.ConfigID == "" {
+		result.Lines = readLogs(ctx, w.Target.ID)
+	}
 	return result
 }

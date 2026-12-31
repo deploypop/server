@@ -8,6 +8,7 @@ import (
 )
 
 func registerUpload(m *http.ServeMux, s *publish.Service) {
+	route(m, "GET /v1/runtime-config", 200, func(r *http.Request) (any, error) { return s.RuntimeImport(r.Context(), bearer(r)) })
 	route(m, "POST /v1/apps", 201, func(r *http.Request) (any, error) {
 		var in publish.Create
 		if !body(r, &in) {

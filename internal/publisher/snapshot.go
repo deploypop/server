@@ -23,7 +23,7 @@ type Sample struct {
 const noTrial = ` NOT EXISTS (SELECT 1 FROM deployments p WHERE p.service_id=s.id AND p.state='verifying' AND p.trial_until>clock_timestamp())`
 
 const watchSQL = bindingSQL + " AND fleet_owned(s.id)"
-const bindingSQL = `SELECT coalesce(r.workload='static',false),coalesce((d.evidence->>'replicas')::integer,1),coalesce(d.evidence->>'asset_versions',''),coalesce(i.id::text,''),coalesce(i.attachment_dir,''),coalesce(r.database_engine,''),coalesce(db.id::text,''),coalesce(db.instance_id,''),coalesce(db.secret_id,''),coalesce(host(db.backend_ip),''),coalesce(r.sqlite_file,''),coalesce(b.id::text,''),s.id::text,s.app_id::text,s.generation,s.network_ref,s.observed_at,d.operation_id::text,d.release_id::text,d.desired_digest,
+const bindingSQL = `SELECT coalesce(r.runtime,''),coalesce(r.runtime_secret_id,''),r.runtime_egress,coalesce(r.workload='static',false),coalesce((d.evidence->>'replicas')::integer,1),coalesce(d.evidence->>'asset_versions',''),coalesce(i.id::text,''),coalesce(i.attachment_dir,''),coalesce(r.database_engine,''),coalesce(db.id::text,''),coalesce(db.instance_id,''),coalesce(db.secret_id,''),coalesce(host(db.backend_ip),''),coalesce(r.sqlite_file,''),coalesce(b.id::text,''),s.id::text,s.app_id::text,s.generation,s.network_ref,s.observed_at,d.operation_id::text,d.release_id::text,d.desired_digest,
    d.swarm_service_id,d.spec_version,host(d.backend_ip),coalesce(x.task_ref,d.evidence->>'task',''),coalesce(x.gateway_started,''),CASE WHEN x.recovered_at IS NULL THEN coalesce(x.reason,'') ELSE '' END
    FROM services s JOIN deployments d ON d.release_id=s.verified_release_id AND d.service_id=s.id
    JOIN releases r ON r.id=d.release_id
@@ -38,7 +38,7 @@ const bindingSQL = `SELECT coalesce(r.workload='static',false),coalesce((d.evide
 func scanWatch(row pgx.Row, cluster string, w *Watch) error {
 	w.Cluster = cluster
 	w.Target.Cluster = cluster
-	err := row.Scan(&w.Static, &w.Replicas, &w.AssetVersions, &w.ImportID, &w.Attach, &w.Engine, &w.Database, &w.Instance, &w.Secret, &w.DBHost, &w.SQLite, &w.Volume, &w.Service, &w.App, &w.Generation, &w.Network, &w.Observed, &w.Operation, &w.Release, &w.Digest, &w.Target.ID, &w.Target.Version, &w.Target.IP, &w.LastTask, &w.GatewayStart, &w.OpenIncident)
+	err := row.Scan(&w.Runtime, &w.ConfigID, &w.Egress, &w.Static, &w.Replicas, &w.AssetVersions, &w.ImportID, &w.Attach, &w.Engine, &w.Database, &w.Instance, &w.Secret, &w.DBHost, &w.SQLite, &w.Volume, &w.Service, &w.App, &w.Generation, &w.Network, &w.Observed, &w.Operation, &w.Release, &w.Digest, &w.Target.ID, &w.Target.Version, &w.Target.IP, &w.LastTask, &w.GatewayStart, &w.OpenIncident)
 	w.Target.Network = w.Network
 	return err
 }

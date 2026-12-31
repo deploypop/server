@@ -18,6 +18,7 @@ var digest = regexp.MustCompile("^sha256:[a-f0-9]{64}$")
 var uuid = regexp.MustCompile("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
 
 type Swarm struct {
+	Egress                                          bool
 	Gateways                                        []Edge
 	Workers                                         map[string]string
 	StaticReplicas                                  int
@@ -101,6 +102,14 @@ func (s Swarm) network(ctx context.Context, j Job) (string, error) {
 	if nw.Name != n || nw.Driver != "overlay" || !nw.Internal || !nw.Attachable || nw.Labels[owner] != j.Service || !dockerID.MatchString(nw.ID) || (j.Network != "" && j.Network != nw.ID) {
 		return "", stale
 	}
+	if j.Egress {
+		if !s.Egress {
+			return "", stale
+		}
+		if err := (Edge{Container: proxyName}).attach(ctx, docker, nw); err != nil {
+			return "", err
+		}
+	}
 	if err := s.attachEdges(ctx, docker, nw); err != nil {
 		return "", err
 	}
@@ -149,7 +158,7 @@ func (s Swarm) Start(ctx context.Context, j Job) (Target, error) {
 			"--label", owner + "=" + j.Service, "--label", operation + "=" + j.Operation, "--with-registry-auth", "--no-resolve-image",
 			"--network", t.Network,
 			"--limit-cpu", "1", "--limit-memory", "384M", "--limit-pids", "128",
-			"--cap-drop", "ALL", "--user", "1000:1000", "--read-only", "--log-driver", "json-file", "--log-opt", "max-size=1m", "--log-opt", "max-file=2",
+			"--cap-drop", "ALL", "--user", "1000:1000", "--read-only",
 			"--restart-condition", "any", "--restart-delay", "5s", "--restart-max-attempts", "5", "--restart-window", "120s"}
 		args = append(args, s.scheduling(j)...)
 		if j.AssetVersions != "" {
@@ -171,12 +180,25 @@ func (s Swarm) Start(ctx context.Context, j Job) (Target, error) {
 			args = append(args, "--mount", j.attachmentMount())
 		}
 		image := s.Registry + "/apps/" + j.App + "@" + j.Digest
+		if j.ConfigID != "" {
+			if !dockerID.MatchString(j.ConfigID) {
+				return t, stale
+			}
+			args = append(args, "--secret", "source="+j.configName()+",target=runtime_env,uid=1000,gid=1000,mode=0400")
+			// Do not persist stdout from code that can read application secrets.
+			args = append(args, "--log-driver", "none")
+		} else {
+			args = append(args, "--log-driver", "json-file", "--log-opt", "max-size=1m", "--log-opt", "max-file=2")
+		}
 		if j.Engine != "" {
 			if !j.dbValid() || !privateIPv4(j.DBHost) || !dockerID.MatchString(j.Instance) || !dockerID.MatchString(j.Secret) {
 				return t, stale
 			}
-			args = append(args, "--secret", "source="+j.dbName()+"-app,target=db_pass,uid=1000,gid=1000,mode=0400", "--entrypoint", "/bin/sh", image)
-			args = append(args, j.dbLaunch()...)
+			args = append(args, "--secret", "source="+j.dbName()+"-app,target=db_pass,uid=1000,gid=1000,mode=0400")
+		}
+		if j.Egress || j.ConfigID != "" || j.Engine != "" {
+			args = append(args, "--entrypoint", "/bin/sh", image)
+			args = append(args, j.runtimeLaunch()...)
 		} else {
 			args = append(args, image)
 		}

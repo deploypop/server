@@ -18,6 +18,7 @@ import (
 	"github.com/deploypop/server/internal/auth"
 	"github.com/deploypop/server/internal/build"
 	"github.com/deploypop/server/internal/gateway"
+	"github.com/deploypop/server/internal/runtimecfg"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -35,6 +36,7 @@ var (
 )
 
 type Service struct {
+	ConfigKey        *runtimecfg.Key
 	Domains          *DomainConfig
 	sessions         *auth.Service
 	db               auth.DB
@@ -47,22 +49,23 @@ type Service struct {
 }
 
 type App struct {
-	Generation    int64  `json:"generation"`
-	Availability  string `json:"availability"`
-	Persistent    bool   `json:"has_data"`
-	TodayViews    int64  `json:"today_views"`
-	Subdomain     string `json:"subdomain,omitempty"`
-	ImportBlocked bool   `json:"migration_blocked,omitempty"`
-	AttachmentDir string `json:"attachment_dir,omitempty"`
-	Engine        string `json:"database_engine,omitempty"`
-	SQLite        string `json:"sqlite_file,omitempty"`
-	Latest        string `json:"latest_release_id,omitempty"`
-	ID            string `json:"app_id"`
-	Name          string `json:"name"`
-	Hostname      string `json:"hostname"`
-	Active        string `json:"active_release_id,omitempty"`
-	ActiveStatus  string `json:"active_status,omitempty"`
-	Verified      string `json:"verified_release_id,omitempty"`
+	RuntimeNames  []string `json:"runtime_names,omitempty"`
+	Generation    int64    `json:"generation"`
+	Availability  string   `json:"availability"`
+	Persistent    bool     `json:"has_data"`
+	TodayViews    int64    `json:"today_views"`
+	Subdomain     string   `json:"subdomain,omitempty"`
+	ImportBlocked bool     `json:"migration_blocked,omitempty"`
+	AttachmentDir string   `json:"attachment_dir,omitempty"`
+	Engine        string   `json:"database_engine,omitempty"`
+	SQLite        string   `json:"sqlite_file,omitempty"`
+	Latest        string   `json:"latest_release_id,omitempty"`
+	ID            string   `json:"app_id"`
+	Name          string   `json:"name"`
+	Hostname      string   `json:"hostname"`
+	Active        string   `json:"active_release_id,omitempty"`
+	ActiveStatus  string   `json:"active_status,omitempty"`
+	Verified      string   `json:"verified_release_id,omitempty"`
 }
 type Create struct {
 	Runtime   string `json:"runtime,omitempty"`
@@ -70,39 +73,41 @@ type Create struct {
 	Name      string `json:"name"`
 }
 type Register struct {
-	Migration string `json:"migration_sha256,omitempty"`
-	Engine    string `json:"database_engine,omitempty"`
-	SQLite    string `json:"sqlite_file,omitempty"`
-	Runtime   string `json:"runtime"`
-	SHA       string `json:"source_sha256"`
-	Bytes     int64  `json:"size_bytes"`
-	Replace   string `json:"replace_release_id,omitempty"`
+	Config    *RuntimeConfig `json:"runtime_config,omitempty"`
+	Migration string         `json:"migration_sha256,omitempty"`
+	Engine    string         `json:"database_engine,omitempty"`
+	SQLite    string         `json:"sqlite_file,omitempty"`
+	Runtime   string         `json:"runtime"`
+	SHA       string         `json:"source_sha256"`
+	Bytes     int64          `json:"size_bytes"`
+	Replace   string         `json:"replace_release_id,omitempty"`
 }
 type Release struct {
-	Migration string     `json:"migration_sha256,omitempty"`
-	Received  bool       `json:"migration_received,omitempty"`
-	Engine    string     `json:"database_engine,omitempty"`
-	SQLite    string     `json:"sqlite_file,omitempty"`
-	Publisher bool       `json:"publisher_enabled,omitempty"`
-	URL       string     `json:"url,omitempty"`
-	Current   int64      `json:"verified_ordinal,omitempty"`
-	Restored  int64      `json:"restored_from,omitempty"`
-	Image     string     `json:"image_digest,omitempty"`
-	Error     string     `json:"error_code,omitempty"`
-	Worker    bool       `json:"build_enabled,omitempty"`
-	Hits      int        `json:"cache_hits"`
-	Downloads int        `json:"downloads"`
-	Millis    int64      `json:"build_ms"`
-	ID        string     `json:"release_id"`
-	AppID     string     `json:"app_id"`
-	Ordinal   int64      `json:"ordinal"`
-	Status    string     `json:"status"`
-	Runtime   string     `json:"runtime"`
-	SHA       string     `json:"source_sha256,omitempty"`
-	Bytes     int64      `json:"size_bytes,omitempty"`
-	Expires   *time.Time `json:"upload_expires_at,omitempty"`
-	Path      string     `json:"upload_path,omitempty"`
-	Verified  string     `json:"verified_release_id,omitempty"`
+	Configured bool       `json:"runtime_configured,omitempty"`
+	Migration  string     `json:"migration_sha256,omitempty"`
+	Received   bool       `json:"migration_received,omitempty"`
+	Engine     string     `json:"database_engine,omitempty"`
+	SQLite     string     `json:"sqlite_file,omitempty"`
+	Publisher  bool       `json:"publisher_enabled,omitempty"`
+	URL        string     `json:"url,omitempty"`
+	Current    int64      `json:"verified_ordinal,omitempty"`
+	Restored   int64      `json:"restored_from,omitempty"`
+	Image      string     `json:"image_digest,omitempty"`
+	Error      string     `json:"error_code,omitempty"`
+	Worker     bool       `json:"build_enabled,omitempty"`
+	Hits       int        `json:"cache_hits"`
+	Downloads  int        `json:"downloads"`
+	Millis     int64      `json:"build_ms"`
+	ID         string     `json:"release_id"`
+	AppID      string     `json:"app_id"`
+	Ordinal    int64      `json:"ordinal"`
+	Status     string     `json:"status"`
+	Runtime    string     `json:"runtime"`
+	SHA        string     `json:"source_sha256,omitempty"`
+	Bytes      int64      `json:"size_bytes,omitempty"`
+	Expires    *time.Time `json:"upload_expires_at,omitempty"`
+	Path       string     `json:"upload_path,omitempty"`
+	Verified   string     `json:"verified_release_id,omitempty"`
 }
 
 func fingerprint(v any) []byte {
@@ -157,7 +162,7 @@ func (s *Service) Create(ctx context.Context, token, key string, in Create) (App
 	return out, err
 }
 
-const appQuery = `SELECT s.generation, CASE
+const appQuery = `SELECT coalesce((SELECT runtime_names FROM releases WHERE id=s.verified_release_id AND service_id=s.id),'{}'),s.generation, CASE
  WHEN s.verified_release_id IS NULL THEN 'unpublished'
  WHEN s.desired_state<>'sleeping' THEN 'online'
  WHEN change.state IN ('queued','leased') THEN CASE change.kind WHEN 'sleep' THEN 'pausing' ELSE 'resuming' END
@@ -178,7 +183,7 @@ func app(ctx context.Context, tx pgx.Tx, me auth.Identity, id string) (App, erro
 	if !validID.MatchString(id) {
 		return out, auth.ErrNotFound
 	}
-	err := tx.QueryRow(ctx, appQuery+" AND a.id=$2", me.WorkspaceID, id).Scan(&out.Generation, &out.Availability, &out.Persistent, &out.TodayViews, &out.Subdomain, &out.ImportBlocked, &out.AttachmentDir, &out.Engine, &out.SQLite, &out.Latest, &out.ID, &out.Name, &out.Hostname, &out.Active, &out.ActiveStatus, &out.Verified)
+	err := tx.QueryRow(ctx, appQuery+" AND a.id=$2", me.WorkspaceID, id).Scan(&out.RuntimeNames, &out.Generation, &out.Availability, &out.Persistent, &out.TodayViews, &out.Subdomain, &out.ImportBlocked, &out.AttachmentDir, &out.Engine, &out.SQLite, &out.Latest, &out.ID, &out.Name, &out.Hostname, &out.Active, &out.ActiveStatus, &out.Verified)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = auth.ErrNotFound
 	}
@@ -213,7 +218,7 @@ func release(ctx context.Context, tx pgx.Tx, me auth.Identity, id string) (Relea
 	if !validID.MatchString(id) {
 		return r, auth.ErrNotFound
 	}
-	err := tx.QueryRow(ctx, `SELECT coalesce(r.migration_sha256,''),r.migration_received,coalesce(r.database_engine,''),coalesce(r.sqlite_file,''),r.id::text,a.id::text,r.ordinal,
+	err := tx.QueryRow(ctx, `SELECT r.runtime_configured,coalesce(r.migration_sha256,''),r.migration_received,coalesce(r.database_engine,''),coalesce(r.sqlite_file,''),r.id::text,a.id::text,r.ordinal,
   CASE WHEN r.status<>'uploading' THEN r.status
        WHEN r.upload_lease_until>clock_timestamp() THEN 'uploading'
        WHEN r.upload_expires_at<=clock_timestamp() THEN 'expired'
@@ -222,7 +227,7 @@ func release(ctx context.Context, tx pgx.Tx, me auth.Identity, id string) (Relea
   coalesce(s.verified_release_id::text,'')
  FROM releases r JOIN services s ON s.id=r.service_id JOIN apps a ON a.id=s.app_id
  WHERE r.id=$1 AND r.workspace_id=$2 AND a.status='active' AND r.runtime IS NOT NULL`, id, me.WorkspaceID).
-		Scan(&r.Migration, &r.Received, &r.Engine, &r.SQLite, &r.ID, &r.AppID, &r.Ordinal, &r.Status, &r.Runtime, &r.SHA, &r.Bytes, &r.Expires, &r.URL, &r.Current, &r.Restored, &r.Image, &r.Error, &r.Hits, &r.Downloads, &r.Millis, &r.Verified)
+		Scan(&r.Configured, &r.Migration, &r.Received, &r.Engine, &r.SQLite, &r.ID, &r.AppID, &r.Ordinal, &r.Status, &r.Runtime, &r.SHA, &r.Bytes, &r.Expires, &r.URL, &r.Current, &r.Restored, &r.Image, &r.Error, &r.Hits, &r.Downloads, &r.Millis, &r.Verified)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, auth.ErrNotFound
 	}
@@ -278,6 +283,12 @@ func (s *Service) Register(ctx context.Context, token, appID, key string, in Reg
 			return err
 		}
 		hash := fingerprint(in)
+		if in.Config != nil {
+			if s.ConfigKey == nil {
+				return auth.ErrInvalid
+			}
+			hash = s.ConfigKey.Fingerprint(service, key, hash)
+		}
 		var prev []byte
 		err = tx.QueryRow(ctx, "SELECT id::text,request_hash FROM releases WHERE service_id=$1 AND actor_id=$2 AND request_key=$3", service, me.UserID, key).Scan(&id, &prev)
 		if err == nil {
@@ -327,6 +338,9 @@ func (s *Service) Register(ctx context.Context, token, appID, key string, in Reg
    SELECT $1,$2,$3,$4,coalesce(max(ordinal),0)+1,$5,$6,$7,$8,$9,1,'uploading',now()+interval '15 minutes',nullif($10,''),nullif($11,''),nullif($12,''),$13,$14
    FROM releases WHERE service_id=$2 RETURNING id::text`, me.WorkspaceID, service, me.UserID, me.SessionID, key, hash, in.Runtime, "sha256:"+in.SHA, in.Bytes, in.SQLite, in.Engine, in.Migration, plugin.Kind, plugin.Revision).Scan(&id)
 		if err != nil {
+			return err
+		}
+		if err = s.configure(ctx, tx, service, id, in.Config, false); err != nil {
 			return err
 		}
 		out, err = release(ctx, tx, me, id)

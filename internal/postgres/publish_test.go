@@ -91,6 +91,12 @@ func publishTests(t *testing.T, db *Store) {
 	a, b := login("publisher@example.test"), login("reader@example.test")
 	const key = "test-key-000000001"
 	const apps = "/v1/apps"
+	var capability map[string]bool
+	request("GET", "/v1/runtime-config", "", "", nil, 401, nil)
+	request("GET", "/v1/runtime-config", a.Token, "", nil, 200, &capability)
+	if enabled, ok := capability["runtime_import"]; !ok || enabled {
+		t.Fatal("invalid disabled capability")
+	}
 	var app, again publish.App
 	create := publish.Create{Name: "报价"}
 	request("POST", apps, "", key, create, 401, nil)

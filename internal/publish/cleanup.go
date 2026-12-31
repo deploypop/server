@@ -65,6 +65,9 @@ func (s *Service) Sweep(ctx context.Context) error {
     UPDATE releases SET status='failed',error_code='SOURCE_EXPIRED' WHERE id IN (SELECT release_id FROM expired)`); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, "UPDATE releases SET runtime_cipher=NULL WHERE status IN ('failed','cancelled') AND runtime_cipher IS NOT NULL"); err != nil {
+			return err
+		}
 		// Lock expired attempts before discarding their references. A concurrent
 		// finalization either commits first or fails its candidate check.
 		if _, err := tx.Exec(ctx, `UPDATE releases SET candidate_ref=NULL,upload_lease_until=NULL

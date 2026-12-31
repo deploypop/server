@@ -32,6 +32,8 @@ func route(m *http.ServeMux, pattern string, code int, f handler) {
 				limit = publish.MaxMigration
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
+		} else if pattern == "POST /v1/apps/{app}/releases" {
+			r.Body = http.MaxBytesReader(w, r.Body, 65536)
 		} else {
 			r.Body = http.MaxBytesReader(w, r.Body, 4096)
 		}

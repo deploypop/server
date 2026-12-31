@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/deploypop/server/internal/runtimecfg"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -145,6 +147,131 @@ func workerTests(t *testing.T, db *Store, s *publish.Service, token string, in p
 		})
 	})
 
+	t.Run("runtime_config", func(t *testing.T) {
+		must := func(e error) {
+			t.Helper()
+			if e != nil {
+				t.Fatal(e)
+			}
+		}
+		path := t.TempDir() + "/key"
+		must(os.WriteFile(path, []byte(strings.Repeat("ab", 32)), 0600))
+		s.ConfigKey, err = runtimecfg.Load(path)
+		must(err)
+		s.PublisherEnabled = true
+		defer func() { s.ConfigKey = nil; s.PublisherEnabled = false }()
+		a, err = s.Create(ctx, token, "settings-app-0001", publish.Create{Name: "settings"})
+		must(err)
+		var buf bytes.Buffer
+		z := zip.NewWriter(&buf)
+		f, e := z.Create("package.json")
+		must(e)
+		_, e = f.Write([]byte(`{"scripts":{"start":"node app.js"}}`))
+		must(e)
+		must(z.Close())
+		data = buf.Bytes()
+		in = publish.Register{Runtime: "node", SHA: fmt.Sprintf("%x", sha256.Sum256(data)), Bytes: int64(len(data))}
+		q := publisher.Queue{DB: db}
+		verify := func(id string) {
+			job, e := q.Claim(ctx)
+			must(e)
+			if job.Release != id {
+				t.Fatal("unexpected job")
+			}
+			job.ConfigID = strings.Repeat("x", 25)
+			_, e = db.pool.Exec(ctx, "UPDATE releases SET runtime_secret_id=$1 WHERE id=$2", job.ConfigID, id)
+			must(e)
+			v := publisher.Target{ID: "test-" + job.Operation, Cluster: "cluster", Network: "network", IP: "10.0.0.15", Task: "task", Version: 1}
+			must(q.Accepted(ctx, job, v))
+			must(q.Preview(ctx, job, v))
+			must(q.Trial(ctx, job))
+			must(q.Verified(ctx, job, v, "https://example.invalid", "example.invalid"))
+		}
+		check := func(id, want string) {
+			var service string
+			var ciphertext []byte
+			must(db.pool.QueryRow(ctx, "SELECT service_id::text,runtime_cipher FROM releases WHERE id=$1", id).Scan(&service, &ciphertext))
+			if bytes.Contains(ciphertext, []byte(want)) {
+				t.Fatal("plaintext stored")
+			}
+			values, e := s.ConfigKey.Open(service, id, ciphertext)
+			must(e)
+			if values["YES_TOKEN"] != want {
+				t.Fatal("wrong value")
+			}
+			if _, e = s.ConfigKey.Open(a.ID, id, ciphertext); e == nil {
+				t.Fatal("cross binding")
+			}
+		}
+		stage := func(suffix string) publish.Release {
+			r := submit("runtime-request-" + suffix)
+			if !r.Configured {
+				t.Fatal("missing receipt")
+			}
+			tag.Store(r.ID + "-1")
+			task := claim()
+			payload, _ := json.Marshal(task)
+			if bytes.Contains(payload, []byte("fixture-")) || bytes.Contains(payload, []byte("YES_TOKEN")) {
+				t.Fatal("build disclosure")
+			}
+			call("finish", build.Result{Lease: task.Lease}, 204)
+			return r
+		}
+		in.Config = &publish.RuntimeConfig{Keep: []string{}, Set: runtimecfg.Values{"NODE_OPTIONS": "invalid"}}
+		if _, e = s.Register(ctx, token, a.ID, key, in); !errors.Is(e, auth.ErrInvalid) {
+			t.Fatal("accepted reserved key", e)
+		}
+		in.Config.Set = runtimecfg.Values{"YES_TOKEN": "fixture-one", "LOGIN_PASSWORD": "fixture-login"}
+		first := stage("one")
+		check(first.ID, "fixture-one")
+		verify(first.ID)
+		app, e := s.Get(ctx, token, a.ID)
+		must(e)
+		if len(app.RuntimeNames) != 2 {
+			t.Fatal("missing metadata")
+		}
+		in.Config.Set["YES_TOKEN"] = "fixture-two"
+		if _, e = s.Register(ctx, token, a.ID, "runtime-request-one", in); !errors.Is(e, publish.ErrConflict) {
+			t.Fatal("changed replay", e)
+		}
+		if _, e = s.Register(ctx, token, a.ID, "runtime-request-two", in); !errors.Is(e, publish.ErrConflict) {
+			t.Fatal("stale base", e)
+		}
+		in.Config = &publish.RuntimeConfig{Base: first.ID, Keep: []string{"LOGIN_PASSWORD"}, Set: runtimecfg.Values{"YES_TOKEN": "fixture-two"}}
+		second := stage("two")
+		check(second.ID, "fixture-two")
+		verify(second.ID)
+		in.Config = &publish.RuntimeConfig{Base: second.ID, Keep: []string{"YES_TOKEN"}, Set: runtimecfg.Values{}}
+		failed := stage("three")
+		check(failed.ID, "fixture-two")
+		j, e := q.Claim(ctx)
+		must(e)
+		must(q.Failed(j, "START_FAILED"))
+		must(q.Retire(ctx, publisher.Swarm{Cluster: "empty-cluster"}))
+		app, e = s.Get(ctx, token, a.ID)
+		must(e)
+		if app.Verified != second.ID || len(app.RuntimeNames) != 2 {
+			t.Fatal("failed update changed active settings")
+		}
+		restored, e := s.Restore(ctx, token, a.ID, "runtime-rollback-1", publish.Rollback{Ordinal: first.Ordinal, Current: second.ID})
+		must(e)
+		check(restored.ID, "fixture-two")
+		verify(restored.ID)
+		in.Config = &publish.RuntimeConfig{Base: restored.ID, Keep: []string{}, Set: runtimecfg.Values{}}
+		deleted := stage("four")
+		j, e = q.Claim(ctx)
+		must(e)
+		v := publisher.Target{ID: "test-" + j.Operation, Cluster: "cluster", Network: "network", IP: "10.0.0.15", Task: "task", Version: 1}
+		must(q.Accepted(ctx, j, v))
+		must(q.Preview(ctx, j, v))
+		must(q.Trial(ctx, j))
+		must(q.Verified(ctx, j, v, "https://example.invalid", "example.invalid"))
+		app, e = s.Get(ctx, token, a.ID)
+		must(e)
+		if app.Verified != deleted.ID || len(app.RuntimeNames) != 0 {
+			t.Fatal("settings not removed")
+		}
+	})
 	t.Run("storage", func(t *testing.T) {
 		must := func(err error) {
 			t.Helper()

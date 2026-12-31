@@ -233,6 +233,23 @@ paths:
               schema: {$ref: '#/components/schemas/Identity'}
         '401': {$ref: '#/components/responses/Error'}
         '503': {$ref: '#/components/responses/Error'}
+  /v1/runtime-config:
+    get:
+      operationId: runtimeImport
+      summary: Check runtime configuration support before sending any secret
+      security: [{bearer: []}]
+      responses:
+        '200':
+          description: Runtime configuration availability
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [runtime_import]
+                properties:
+                  runtime_import: {type: boolean}
+        '401':
+          description: Sign in required
   /v1/apps:
     get:
       operationId: listApps
@@ -495,6 +512,20 @@ paths:
                   type: string
                   pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,62}[.](db|sqlite|sqlite3)$'
                   description: Node only. File basename inside the service data directory. Keep unchanged on updates.
+                runtime_config:
+                  type: object
+                  writeOnly: true
+                  additionalProperties: false
+                  description: Explicit Node/Go runtime selection over HTTPS. Never part of the source or build. Omitted keys are removed on verification. Required when active settings exist.
+                  required: [base, keep, set]
+                  properties:
+                    base: {type: string, description: Current verified release ID or empty for first publish.}
+                    keep: {type: array, uniqueItems: true, maxItems: 64, items: {type: string}}
+                    set:
+                      type: object
+                      maxProperties: 64
+                      description: Non-reserved uppercase names. Single-line values up to 4096 bytes each and 32 KiB combined JSON.
+                      additionalProperties: {type: string, minLength: 1, maxLength: 4096}
                 migration_sha256:
                   type: string
                   pattern: '^[a-f0-9]{64}$'
@@ -629,6 +660,7 @@ components:
       type: object
       required: [app_id, name, hostname]
       properties:
+        runtime_names: {type: array, items: {type: string}, readOnly: true, description: Names only from the verified version.}
         generation: {type: integer, format: int64, minimum: 0, readOnly: true}
         availability: {type: string, enum: [unpublished, online, pausing, offline, resuming, pause_failed, resume_failed], readOnly: true}
         has_data: {type: boolean, description: Deletion requires explicit consent to remove persistent data.}
@@ -652,6 +684,7 @@ components:
         release_id: {type: string, format: uuid}
         app_id: {type: string, format: uuid}
         ordinal: {type: integer, minimum: 1}
+        runtime_configured: {type: boolean, readOnly: true, description: Runtime configuration selection was accepted.}
         status: {type: string, enum: [waiting_upload, uploading, queued, building, built, deploying, verifying, verified, expired, failed, cancelled]}
         runtime: {$ref: '#/components/schemas/Runtime'}
         database_engine: {type: string, enum: [mysql, postgresql], readOnly: true}
